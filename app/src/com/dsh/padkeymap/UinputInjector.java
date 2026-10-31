@@ -431,9 +431,14 @@ public class UinputInjector {
         boolean webViewActive = wv != null && wv.isReady();
 
         for (Mapping m : maps) {
-            // 按 MSC_SCAN 匹配的规则（语言切换键）—— 目标键可运行时切换左/右 Win
+            // 按 MSC_SCAN 匹配的规则（语言切换键）
             if (m.scan != 0) {
-                int[] tg = new int[]{ winKeyEvdev };
+                // 目标以预设为准；只有当预设给的就是 Win/⌘ 时，
+                // 才用 winKeyEvdev 决定要左 Win 还是右 Win
+                int[] tg = m.to;
+                if (m.to.length == 1 && isMeta(m.to[0])) {
+                    tg = new int[]{ winKeyEvdev };
+                }
                 synchronized (scanBridge) { scanBridge.put(m.scan, tg); }
                 if (swallowScan.length() > 2) swallowScan.append(',');
                 swallowScan.append(Integer.toHexString(m.scan));

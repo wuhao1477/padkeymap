@@ -158,16 +158,29 @@ App 内置看门狗（每 8 秒）自动重放配置（`UinputInjector.autoConfi
 Windows 习惯的人按 `Ctrl+C/V` 复制粘贴，Mac 习惯的人按 `⌘+C/V`。
 所以同一个物理键在不同被控系统上该产出不同的键。
 
-| 方案 | 左Ctrl | Win/⌘ 键 | 语言切换键 | 适合谁 |
+| 方案 | Ctrl（最左） | Win 键位 | Alt（第3） | 适合谁 |
 |---|---|---|---|---|
-| **Windows** | Ctrl | Win | Win | 远程控 Windows |
-| **macOS** | Ctrl | ⌘ | ⌘ | 本来就用 Mac 的人 |
-| **macOS（Windows 键位习惯）** | **⌘** | **Ctrl** | ⌘ | **用 Windows 肌肉记忆远程控 Mac** |
+| **Windows** | Ctrl | Win | Alt | 远程控 Windows |
+| **macOS** | Ctrl | ⌘ | ⌥ Option | 本来就用 Mac 的人 |
+| **macOS（Windows 键位习惯）** | **⌘ Command** | **^ Control** | ⌥ Option | **用 Windows 肌肉记忆远程控 Mac** |
+
+「Win 键位」= 外接键盘上真实的 Win 键，以及扮演 Win 的**语言切换键**（两者同目标）。
 
 第三个方案就是 macOS「系统设置 → 键盘 → 修饰键」那页的
 *Control 键 → ⌘ Command 键* / *Command 键 → ^ Control 键* 互换，
 只不过做在平板侧 —— **不用改被控端**，也不受 macOS「按设备分别设置」的限制
 （UU远程 的虚拟键盘在被控端是另一个设备，那边的设置管不到它）。
+
+它把 Windows 的修饰键布局原样搬到 Mac 上：
+
+| Windows 键盘 | Mac 键盘 | 产出 |
+|---|---|---|
+| `Ctrl`（最左） | `control` | **⌘ Command** |
+| `Win`（第 2） | `command` | **^ Control** |
+| `Alt`（第 3） | `option` | ⌥ Option（不变） |
+
+于是按 Windows 肌肉记忆的 `Ctrl+C/V`，在被控 Mac 上就是 `⌘+C/V`。
+Alt 不用动 —— 在 macOS 上 Option 本来就是 Alt 键，位置也对得上。
 
 Alt / Shift 一律保持原样。
 

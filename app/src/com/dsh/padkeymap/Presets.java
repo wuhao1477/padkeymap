@@ -97,24 +97,33 @@ public class Presets {
     }
 
     /**
-     * macOS + Windows 键位习惯：<b>Ctrl ↔ ⌘ 互换</b>。
+     * macOS + Windows 键位习惯：把 Windows 的修饰键布局原样搬到 Mac 上。
      *
-     * <p>这样按 Ctrl+C / Ctrl+V 在被控 Mac 上就是 ⌘+C / ⌘+V，与 Windows 上的
-     * 肌肉记忆一致。代价是 Ctrl 键的位置变成了 ⌘，所以真正的 ⌘ 位置（空格左边）
-     * 反过来给 Ctrl —— 两侧对称，与 macOS「修饰键」设置页的做法一致。
+     * <table border="1">
+     *   <tr><th>Windows 键盘</th><th>Mac 键盘</th><th>本方案产出</th></tr>
+     *   <tr><td>Ctrl（最左）</td><td>control</td><td><b>⌘ Command</b></td></tr>
+     *   <tr><td>Win（第 2 个）</td><td>command</td><td><b>^ Control</b></td></tr>
+     *   <tr><td>Alt（第 3 个）</td><td>option</td><td>⌥ Option（不变）</td></tr>
+     * </table>
+     *
+     * <p>效果：按 Windows 肌肉记忆的 {@code Ctrl+C / Ctrl+V}，在被控 Mac 上就是
+     * {@code ⌘+C / ⌘+V}。而 Windows 里 {@code Win+E}、{@code Win+D} 这类习惯
+     * 落到 Mac 上就成了 {@code ^Control+…}，与「Win 键位给 Control」的预期一致。
+     *
+     * <p>注意「语言切换键」在这套方案里也走 Control —— 它扮演的就是 Win 键位。
      */
     public static List<Mapping> macOSWinHabit() {
         List<Mapping> l = new ArrayList<>();
-        l.add(langKey(EV_LEFTMETA));
 
-        // Ctrl → ⌘
+        // Ctrl（最左）→ ⌘ Command
         l.add(new Mapping(new int[]{EV_LEFTCTRL},  new int[]{EV_LEFTMETA}, true));
         l.add(new Mapping(new int[]{EV_RIGHTCTRL}, new int[]{EV_LEFTMETA}, true));
 
-        // ⌘/Win → Ctrl（与上面对调）
+        // Win 键位 → ^ Control。语言切换键扮演 Win，走同一个目标
+        l.add(langKey(EV_LEFTCTRL));
         addMetaKeys(l, EV_LEFTCTRL);
 
-        // Alt / Shift 不动
+        // Alt / Shift 不动（Alt 在 Mac 上本来就是 Option，位置也对得上）
         return l;
     }
 
