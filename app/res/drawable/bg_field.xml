@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 可点击的「下拉字段」：看起来像输入框，点开是可搜索列表 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/primary_soft" />
+            <corners android:radius="@dimen/btn_radius" />
+            <stroke android:width="1dp" android:color="@color/primary" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/surface" />
+            <corners android:radius="@dimen/btn_radius" />
+            <stroke android:width="1dp" android:color="@color/outline_strong" />
+        </shape>
+    </item>
+</selector>

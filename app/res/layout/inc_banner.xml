@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  引导横幅：还有自检项没过时出现在页面最上方。
+  整条可点 —— 点了直接去修第一项没过的。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/bannerBox"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/bg_banner"
+    android:paddingStart="@dimen/s4"
+    android:paddingEnd="@dimen/s4"
+    android:paddingTop="@dimen/s3"
+    android:paddingBottom="@dimen/s3"
+    android:clickable="true"
+    android:focusable="true"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/bannerTitle"
+        style="@style/T.Body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="@color/warning_text"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/bannerDesc"
+        style="@style/T.Small"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textColor="@color/warning_text" />
+</LinearLayout>

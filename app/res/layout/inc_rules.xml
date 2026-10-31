@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 映射规则卡：键帽式规则列表 + 计数 + 恢复预设 + 撤销条 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Card">
+
+    <LinearLayout style="@style/Row">
+        <TextView style="@style/T.Section" android:text="映射规则" />
+
+        <TextView
+            android:id="@+id/tvRuleCount"
+            style="@style/T.Badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/s2"
+            android:text="0" />
+
+        <Space style="@style/Spring" />
+
+        <Button
+            android:id="@+id/btnResetRules"
+            style="@style/Btn.Secondary"
+            android:layout_height="@dimen/btn_small_h"
+            android:textSize="@dimen/fs_label"
+            android:text="恢复预设" />
+    </LinearLayout>
+
+    <!-- 删除后的撤销条：给一次后悔的机会，5 秒后自动消失 -->
+    <LinearLayout
+        android:id="@+id/undoBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/s2"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/bg_undo"
+        android:paddingStart="@dimen/s3"
+        android:paddingEnd="@dimen/s2"
+        android:paddingTop="@dimen/s1"
+        android:paddingBottom="@dimen/s1"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvUndoText"
+            style="@style/T.Small"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/primary_text"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <Button
+            android:id="@+id/btnUndo"
+            style="@style/Btn.Ghost"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:textSize="@dimen/fs_label"
+            android:text="撤销" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/listBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/s2"
+        android:orientation="vertical" />
+</LinearLayout>

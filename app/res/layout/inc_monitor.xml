@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 实时按键卡：可折叠。排障时打开，平时收起省地方 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Card">
+
+    <LinearLayout
+        android:id="@+id/logHeader"
+        style="@style/Row"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingTop="@dimen/s1"
+        android:paddingBottom="@dimen/s1">
+
+        <TextView style="@style/T.Section" android:text="实时按键" />
+
+        <TextView
+            android:id="@+id/tvLogCount"
+            style="@style/T.Badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/s2"
+            android:text="0" />
+
+        <Space style="@style/Spring" />
+
+        <TextView
+            android:id="@+id/tvLogToggle"
+            style="@style/T.Label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/primary"
+            android:text="收起" />
+
+        <ImageView
+            android:id="@+id/ivLogChevron"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginStart="2dp"
+            android:src="@drawable/ic_chevron_down"
+            android:tint="@color/primary"
+            android:contentDescription="@null" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/logBody"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/s2"
+        android:orientation="vertical">
+
+        <LinearLayout style="@style/Row" android:layout_marginBottom="@dimen/s2">
+
+            <Button
+                android:id="@+id/btnLogPause"
+                style="@style/Btn.Secondary"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/btn_small_h"
+                android:textSize="@dimen/fs_label"
+                android:text="暂停" />
+
+            <Button
+                android:id="@+id/btnLogCopy"
+                style="@style/Btn.Secondary"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/btn_small_h"
+                android:layout_marginStart="@dimen/s2"
+                android:textSize="@dimen/fs_label"
+                android:text="复制" />
+
+            <Button
+                android:id="@+id/btnLogClear"
+                style="@style/Btn.Secondary"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/btn_small_h"
+                android:layout_marginStart="@dimen/s2"
+                android:textSize="@dimen/fs_label"
+                android:text="清空" />
+
+            <Space style="@style/Spring" />
+
+            <!-- 暂停时在这里亮一下，否则空着 -->
+            <TextView
+                android:id="@+id/tvLogState"
+                style="@style/T.Label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/warning_text"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <ScrollView
+            android:id="@+id/monitorScroll"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/log_height"
+            android:background="@drawable/bg_log"
+            android:padding="@dimen/s3"
+            android:scrollbars="vertical">
+
+            <LinearLayout
+                android:id="@+id/monitorBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+</LinearLayout>

@@ -17,8 +17,19 @@
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"
-        android:theme="@android:style/Theme.DeviceDefault.Light">
+        android:theme="@style/AppTheme">
 
+        <!--
+          configChanges 里【要】包含 orientation / screenSize / uiMode：
+          主界面横屏双列、竖屏单列（layout/ 与 layout-port/），深色模式两套配色
+          （values/ 与 values-night/），这些变化都由 MainActivity.onConfigurationChanged
+          自己处理 —— 重挂一次界面（setContentView + 重新绑定）。
+          为什么不交给系统重建 Activity：这台平板的 ROM 在「竖屏转回横屏」时
+          不会触发 onCreate，布局就卡在竖屏那一套；而且重建还会重复拉起注入引擎
+          去抢已经属于自己的 EVIOCGRAB，并丢掉进行中的按键捕捉。
+          磁吸键盘插拔只改 keyboard / keyboardHidden / navigation，同样自己处理，
+          避免打字时被打断。
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"

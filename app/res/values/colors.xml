@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  设计令牌（浅色）。深色版本在 values-night/colors.xml，键名必须一一对应。
+
+  命名约定：
+    <角色>_<层级>      bg / surface / surface_variant / outline / outline_strong
+    <语义>            primary / success / warning / danger
+    <语义>_soft       同色系的浅底（用于胶囊、横幅背景）
+    <语义>_text       在 _soft 底上的文字色（保证对比度，别直接用 <语义>）
+    on_<色>           该色块上的前景色
+    key_*             键帽样式
+    log_*             终端日志配色
+-->
+<resources>
+
+    <!-- ===== 背景与表面 ===== -->
+    <color name="bg">#F5F6F8</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_variant">#EEF1F5</color>
+    <color name="outline">#E3E7EC</color>
+    <color name="outline_strong">#CFD6DE</color>
+
+    <!-- ===== 主色 ===== -->
+    <color name="primary">#2F6FED</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="primary_soft">#E9F0FE</color>
+    <color name="primary_soft_border">#A9C4FA</color>
+    <color name="primary_text">#1B4FCC</color>
+
+    <!-- ===== 文字层级 ===== -->
+    <color name="text_primary">#14171C</color>
+    <color name="text_secondary">#5C6470</color>
+    <color name="text_tertiary">#98A0AC</color>
+
+    <!-- ===== 语义色 ===== -->
+    <color name="success">#12A150</color>
+    <color name="success_soft">#E6F7EC</color>
+    <color name="success_text">#0B7A3B</color>
+
+    <color name="warning">#C77700</color>
+    <color name="warning_soft">#FFF3E0</color>
+    <color name="warning_text">#9A5B00</color>
+
+    <color name="danger">#DC2626</color>
+    <color name="danger_soft">#FDECEC</color>
+    <color name="danger_text">#B91C1C</color>
+
+    <!-- 中性「未启用」态 -->
+    <color name="muted">#8A929E</color>
+    <color name="muted_soft">#EDEFF2</color>
+
+    <!-- ===== 键帽 ===== -->
+    <color name="key_bg">#FFFFFF</color>
+    <color name="key_border">#D3DAE3</color>
+    <color name="key_edge">#E8ECF1</color>
+    <color name="key_text">#1B2027</color>
+
+    <color name="key_accent_bg">#E9F0FE</color>
+    <color name="key_accent_border">#A9C4FA</color>
+    <color name="key_accent_edge">#D6E3FC</color>
+    <color name="key_accent_text">#1B4FCC</color>
+
+    <color name="key_mute_bg">#F1F3F6</color>
+    <color name="key_mute_border">#DFE4EA</color>
+    <color name="key_mute_edge">#EAEDF1</color>
+    <color name="key_mute_text">#7A828E</color>
+
+    <!-- ===== 日志终端 ===== -->
+    <color name="log_bg">#0E1319</color>
+    <color name="log_normal">#98A2B0</color>
+    <color name="log_key">#C6D0DC</color>
+    <color name="log_ok">#5FD68A</color>
+    <color name="log_star">#F2C14E</color>
+    <color name="log_time">#525C6A</color>
+
+</resources>

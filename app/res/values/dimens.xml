@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4dp 基准的间距梯度 + 组件尺寸。所有布局只从这里取数，不写裸 dp -->
+<resources>
+
+    <!-- 间距梯度 -->
+    <dimen name="s1">4dp</dimen>
+    <dimen name="s2">8dp</dimen>
+    <dimen name="s3">12dp</dimen>
+    <dimen name="s4">16dp</dimen>
+    <dimen name="s5">20dp</dimen>
+    <dimen name="s6">28dp</dimen>
+
+    <!-- 页面 -->
+    <dimen name="screen_pad">16dp</dimen>
+    <dimen name="col_gap">14dp</dimen>
+
+    <!-- 卡片 -->
+    <dimen name="card_pad">16dp</dimen>
+    <dimen name="card_radius">16dp</dimen>
+    <dimen name="card_gap">12dp</dimen>
+
+    <!-- 控件 -->
+    <dimen name="chip_radius">10dp</dimen>
+    <dimen name="btn_radius">11dp</dimen>
+    <dimen name="btn_min_h">44dp</dimen>
+    <dimen name="btn_small_h">34dp</dimen>
+    <dimen name="field_h">44dp</dimen>
+    <dimen name="status_row_h">44dp</dimen>
+    <dimen name="dot_size">9dp</dimen>
+    <dimen name="icon_btn">36dp</dimen>
+
+    <!-- 键帽 -->
+    <dimen name="key_h">28dp</dimen>
+    <dimen name="key_h_sm">25dp</dimen>
+    <dimen name="key_min_w">34dp</dimen>
+    <dimen name="key_radius">7dp</dimen>
+    <dimen name="key_pad_h">9dp</dimen>
+
+    <!-- 文字 -->
+    <dimen name="fs_display">21sp</dimen>
+    <dimen name="fs_title">15sp</dimen>
+    <dimen name="fs_body">14sp</dimen>
+    <dimen name="fs_small">13sp</dimen>
+    <dimen name="fs_label">12sp</dimen>
+    <dimen name="fs_mono">11sp</dimen>
+
+    <!-- 日志窗口 -->
+    <dimen name="log_height">190dp</dimen>
+    <dimen name="log_height_tall">300dp</dimen>
+
+</resources>

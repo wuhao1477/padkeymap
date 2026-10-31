@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设计令牌（深色）。键名与 values/colors.xml 严格一一对应 -->
+<resources>
+
+    <!-- ===== 背景与表面 ===== -->
+    <color name="bg">#0D1015</color>
+    <color name="surface">#161A20</color>
+    <color name="surface_variant">#1E232B</color>
+    <color name="outline">#262C35</color>
+    <color name="outline_strong">#39414D</color>
+
+    <!-- ===== 主色 ===== -->
+    <color name="primary">#7BA6FF</color>
+    <color name="on_primary">#0A1424</color>
+    <color name="primary_soft">#17233A</color>
+    <color name="primary_soft_border">#3C5B96</color>
+    <color name="primary_text">#A8C3FF</color>
+
+    <!-- ===== 文字层级 ===== -->
+    <color name="text_primary">#E7EAEF</color>
+    <color name="text_secondary">#A0A8B4</color>
+    <color name="text_tertiary">#6C7480</color>
+
+    <!-- ===== 语义色 ===== -->
+    <color name="success">#4ADE80</color>
+    <color name="success_soft">#122A1C</color>
+    <color name="success_text">#7FE9A4</color>
+
+    <color name="warning">#FBBF24</color>
+    <color name="warning_soft">#2B2211</color>
+    <color name="warning_text">#FCD34D</color>
+
+    <color name="danger">#F87171</color>
+    <color name="danger_soft">#2E1616</color>
+    <color name="danger_text">#FCA5A5</color>
+
+    <color name="muted">#78808C</color>
+    <color name="muted_soft">#20252D</color>
+
+    <!-- ===== 键帽 ===== -->
+    <color name="key_bg">#1E232B</color>
+    <color name="key_border">#333B46</color>
+    <color name="key_edge">#12161B</color>
+    <color name="key_text">#DDE3EA</color>
+
+    <color name="key_accent_bg">#1B2A45</color>
+    <color name="key_accent_border">#3C5B96</color>
+    <color name="key_accent_edge">#131D30</color>
+    <color name="key_accent_text">#A8C3FF</color>
+
+    <color name="key_mute_bg">#1B2027</color>
+    <color name="key_mute_border">#2C333D</color>
+    <color name="key_mute_edge">#12161B</color>
+    <color name="key_mute_text">#8B939F</color>
+
+    <!-- ===== 日志终端 ===== -->
+    <color name="log_bg">#070A0E</color>
+    <color name="log_normal">#98A2B0</color>
+    <color name="log_key">#C6D0DC</color>
+    <color name="log_ok">#5FD68A</color>
+    <color name="log_star">#F2C14E</color>
+    <color name="log_time">#47505C</color>
+
+</resources>

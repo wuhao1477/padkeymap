@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 捕捉按钮：监听中用警示色文字，提示"现在正在等你按键" -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true" android:color="@color/warning_text" />
+    <item android:color="@color/text_primary" />
+</selector>

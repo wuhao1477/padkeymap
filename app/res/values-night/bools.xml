@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色主题：系统栏底色是深的，图标要画成浅色 -->
+    <bool name="light_system_bars">false</bool>
+</resources>

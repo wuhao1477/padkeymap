@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  方案卡片。三态：
+    selected —— 主色浅底 + 2dp 主色描边（选中态要一眼看出来）
+    pressed  —— 浅底 + 主色细描边（按下反馈）
+    normal   —— 表面色 + 中性描边
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/primary_soft" />
+            <corners android:radius="@dimen/card_radius" />
+            <stroke android:width="2dp" android:color="@color/primary" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/surface_variant" />
+            <corners android:radius="@dimen/card_radius" />
+            <stroke android:width="1dp" android:color="@color/primary" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/surface" />
+            <corners android:radius="@dimen/card_radius" />
+            <stroke android:width="1dp" android:color="@color/outline_strong" />
+        </shape>
+    </item>
+</selector>

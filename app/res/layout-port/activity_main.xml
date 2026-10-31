@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  主界面（竖屏 / 窄屏）：单列。
+  结构与横屏版完全一致（同一批 include、同一批 id），只是把两列摊平。
+  代码不需要区分方向 —— 找 id 就行。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/bg"
+    android:fitsSystemWindows="true">
+
+    <!-- ============ 顶栏 ============ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="@dimen/screen_pad"
+        android:paddingEnd="@dimen/screen_pad"
+        android:paddingTop="@dimen/s4"
+        android:paddingBottom="@dimen/s2">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView style="@style/T.Display" android:text="PadKeyMap" />
+
+            <TextView
+                style="@style/T.Subtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="磁吸键盘按键映射 · 无需 root" />
+        </LinearLayout>
+
+        <!-- 主开关：自绘胶囊（平台 Switch 的 track 带透明度，tint 出来颜色发白） -->
+        <LinearLayout
+            android:id="@+id/swEnable"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@drawable/bg_toggle"
+            android:paddingStart="@dimen/s3"
+            android:paddingEnd="@dimen/s4"
+            android:clickable="true"
+            android:focusable="true">
+
+            <View
+                android:id="@+id/toggleDot"
+                android:layout_width="@dimen/dot_size"
+                android:layout_height="@dimen/dot_size"
+                android:background="@drawable/dot_ok" />
+
+            <TextView
+                android:id="@+id/tvEnableLabel"
+                style="@style/T.Body"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/s2"
+                android:text="映射已启用" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:scrollbars="none"
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/screen_pad"
+        android:paddingEnd="@dimen/screen_pad"
+        android:paddingBottom="@dimen/s5">
+
+        <!--
+          注意：contentRoot 这个 id 必须挂在【和横屏版同一种控件】上。
+          横屏版里 contentRoot 是 LinearLayout；这里如果挂在 ScrollView 上，
+          旋转时 Android 按 id 恢复视图状态，就会把 LinearLayout 的状态喂给
+          ScrollView，抛 ClassCastException 直接崩。
+          tools/check_layouts.py 会拦这类「同一 id 在不同布局里控件类型不同」。
+        -->
+        <LinearLayout
+            android:id="@+id/contentRoot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <include
+                layout="@layout/inc_banner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/card_gap" />
+
+            <include layout="@layout/inc_status" />
+
+            <include
+                layout="@layout/inc_modes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/card_gap" />
+
+            <include
+                layout="@layout/inc_monitor"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/card_gap" />
+
+            <include
+                layout="@layout/inc_rules"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/card_gap" />
+
+            <include
+                layout="@layout/inc_add"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/card_gap" />
+
+            <include
+                layout="@layout/inc_advanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/card_gap" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 高级卡：默认收起。日常用不到，出问题时才进来 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Card">
+
+    <LinearLayout
+        android:id="@+id/advHeader"
+        style="@style/Row"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingTop="@dimen/s1"
+        android:paddingBottom="@dimen/s1">
+
+        <TextView style="@style/T.Section" android:text="高级" />
+        <Space style="@style/Spring" />
+        <TextView
+            android:id="@+id/tvAdvToggle"
+            style="@style/T.Label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/primary"
+            android:text="展开" />
+        <ImageView
+            android:id="@+id/ivAdvChevron"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginStart="2dp"
+            android:src="@drawable/ic_chevron_right"
+            android:tint="@color/primary"
+            android:contentDescription="@null" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/advBody"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/s2"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            style="@style/T.Hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Win/⌘ 键会被系统吞掉，只能靠 IME 桥接或虚拟键盘送达。这里可以单独验证每一条通道。" />
+
+        <LinearLayout style="@style/Row" android:layout_marginTop="@dimen/s3">
+
+            <Button
+                android:id="@+id/btnImeTest"
+                style="@style/Btn.Secondary"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="测试发 Win 键" />
+
+            <Button
+                android:id="@+id/btnImeCombo"
+                style="@style/Btn.Secondary"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginStart="@dimen/s2"
+                android:text="测试 Meta+A" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnWebView"
+            style="@style/Btn.Secondary"
+            android:layout_width="match_parent"
+            android:layout_marginTop="@dimen/s2"
+            android:text="打开内置测试浏览器" />
+
+        <Button
+            android:id="@+id/btnImeSet"
+            style="@style/Btn.Secondary"
+            android:layout_width="match_parent"
+            android:layout_marginTop="@dimen/s2"
+            android:text="打开输入法设置" />
+
+        <Button
+            android:id="@+id/btnRestart"
+            style="@style/Btn.Danger"
+            android:layout_width="match_parent"
+            android:layout_marginTop="@dimen/s2"
+            android:text="重启注入引擎" />
+    </LinearLayout>
+</LinearLayout>

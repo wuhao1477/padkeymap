@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 终端日志窗口：始终深色（浅色主题下也是），模拟终端 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/log_bg" />
+    <corners android:radius="@dimen/chip_radius" />
+</shape>

@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  样式系统。分四层：
+    1. AppTheme    —— 应用主题（DayNight，自动跟随系统深色）
+    2. T.*         —— 文字层级，只有这几种字号，不允许布局里写裸 sp
+    3. Card / Row  —— 容器
+    4. Btn.* / Field / Key.* —— 控件
+-->
+<resources>
+
+    <!-- ============================================================
+         1. 应用主题
+         ============================================================ -->
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">@color/primary</item>
+        <item name="android:colorPrimary">@color/primary</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_system_bars</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <!-- 不要系统 ActionBar：标题栏由布局自己画（app bar 里还有主开关） -->
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+
+    <!-- ============================================================
+         2. 文字层级
+         ============================================================ -->
+
+    <!--
+      基类：所有 T.* 都隐式继承它（点号命名会自动找父级）。
+      这里带上了 layout_width/height 默认值 —— 文字样式不提供布局参数的话，
+      每个 <TextView> 都得自己写一遍，漏一个就是运行时 InflateException。
+    -->
+    <style name="T">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="T.Display">
+        <item name="android:textSize">@dimen/fs_display</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="T.Section">
+        <item name="android:textSize">@dimen/fs_title</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="T.Subtitle">
+        <item name="android:textSize">@dimen/fs_label</item>
+        <item name="android:textColor">@color/text_tertiary</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="T.Body">
+        <item name="android:textSize">@dimen/fs_body</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:lineSpacingMultiplier">1.2</item>
+    </style>
+
+    <style name="T.Small">
+        <item name="android:textSize">@dimen/fs_small</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:lineSpacingMultiplier">1.2</item>
+    </style>
+
+    <style name="T.Label">
+        <item name="android:textSize">@dimen/fs_label</item>
+        <item name="android:textColor">@color/text_secondary</item>
+    </style>
+
+    <style name="T.Hint">
+        <item name="android:textSize">@dimen/fs_label</item>
+        <item name="android:textColor">@color/text_tertiary</item>
+        <item name="android:lineSpacingMultiplier">1.3</item>
+    </style>
+
+    <style name="T.Mono">
+        <item name="android:textSize">@dimen/fs_mono</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textColor">@color/log_normal</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <!-- 数字/计数徽章 -->
+    <style name="T.Badge">
+        <item name="android:textSize">@dimen/fs_label</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:background">@drawable/bg_inset</item>
+        <item name="android:paddingStart">@dimen/s2</item>
+        <item name="android:paddingEnd">@dimen/s2</item>
+        <item name="android:paddingTop">3dp</item>
+        <item name="android:paddingBottom">3dp</item>
+    </style>
+
+    <!-- ============================================================
+         3. 容器
+         ============================================================ -->
+    <style name="Card">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">@dimen/card_pad</item>
+    </style>
+
+    <style name="Row">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+    </style>
+
+    <style name="Col">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="Divider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:background">@color/outline</item>
+    </style>
+
+    <!-- 撑开的弹性空位 -->
+    <style name="Spring">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_weight">1</item>
+    </style>
+
+    <!-- ============================================================
+         4. 控件
+         ============================================================ -->
+
+    <!-- 按钮基类：抹掉系统 Button 的 minWidth / 阴影 / 大内边距 -->
+    <style name="Btn">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">@dimen/btn_min_h</item>
+        <item name="android:textSize">@dimen/fs_body</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:insetLeft">0dp</item>
+        <item name="android:insetRight">0dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:paddingStart">@dimen/s3</item>
+        <item name="android:paddingEnd">@dimen/s3</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="Btn.Primary">
+        <item name="android:background">@drawable/btn_primary</item>
+        <item name="android:textColor">@color/btn_primary_text</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="Btn.Secondary">
+        <item name="android:background">@drawable/btn_secondary</item>
+        <item name="android:textColor">@color/btn_secondary_text</item>
+    </style>
+
+    <style name="Btn.Ghost">
+        <item name="android:background">@drawable/btn_ghost</item>
+        <item name="android:textColor">@color/primary_text</item>
+    </style>
+
+    <style name="Btn.Danger">
+        <item name="android:background">@drawable/btn_danger</item>
+        <item name="android:textColor">@color/danger_text</item>
+    </style>
+
+    <!-- 捕捉键：激活态（正在监听）用警示色描边 -->
+    <style name="Btn.Capture">
+        <item name="android:background">@drawable/btn_capture</item>
+        <item name="android:textColor">@color/btn_capture_text</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- 小号按钮：卡片标题行右侧的动作 -->
+    <style name="Btn.Small">
+        <item name="android:layout_height">@dimen/btn_small_h</item>
+        <item name="android:textSize">@dimen/fs_label</item>
+        <item name="android:paddingStart">@dimen/s3</item>
+        <item name="android:paddingEnd">@dimen/s3</item>
+    </style>
+
+    <!-- 圆形图标按钮 -->
+    <style name="Btn.Icon">
+        <item name="android:layout_width">@dimen/icon_btn</item>
+        <item name="android:layout_height">@dimen/icon_btn</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:background">@drawable/btn_icon</item>
+    </style>
+
+    <!-- 下拉选择字段（替代 Spinner：点开是可搜索列表） -->
+    <style name="Field">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">@dimen/field_h</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:background">@drawable/bg_field</item>
+        <item name="android:paddingStart">@dimen/s3</item>
+        <item name="android:paddingEnd">@dimen/s3</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!--
+      字段里的值文本。
+      故意不叫 Field.Value —— 点号命名会隐式继承 Field，把 clickable/focusable
+      一起带过来，结果这个 TextView 会把点击吞掉，外层的字段永远收不到点击。
+    -->
+    <style name="FieldValue">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textSize">@dimen/fs_body</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <!-- 键帽文字 -->
+    <style name="Key">
+        <item name="android:layout_height">@dimen/key_h</item>
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:minWidth">@dimen/key_min_w</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">@dimen/fs_label</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:paddingStart">@dimen/key_pad_h</item>
+        <item name="android:paddingEnd">@dimen/key_pad_h</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+</resources>

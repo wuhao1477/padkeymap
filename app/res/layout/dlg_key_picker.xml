@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  按键选择对话框：替代 Spinner。
+  90 多个键名塞进下拉框是灾难，改成「可搜索列表」。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="@dimen/s4"
+    android:paddingEnd="@dimen/s4"
+    android:paddingTop="@dimen/s3"
+    android:paddingBottom="@dimen/s2">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/field_h"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/bg_field"
+        android:paddingStart="@dimen/s3"
+        android:paddingEnd="@dimen/s3">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:src="@drawable/ic_search"
+            android:tint="@color/text_tertiary"
+            android:contentDescription="@null" />
+
+        <EditText
+            android:id="@+id/etFilter"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:layout_marginStart="@dimen/s2"
+            android:background="@null"
+            android:hint="搜索键名，例如 ctrl / win / 语言"
+            android:textSize="@dimen/fs_body"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_tertiary"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1" />
+    </LinearLayout>
+
+    <ListView
+        android:id="@+id/lvKeys"
+        android:layout_width="match_parent"
+        android:layout_height="340dp"
+        android:layout_marginTop="@dimen/s2"
+        android:divider="@color/outline"
+        android:dividerHeight="1dp"
+        android:scrollbars="vertical" />
+
+    <TextView
+        android:id="@+id/tvEmpty"
+        style="@style/T.Hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/s4"
+        android:gravity="center"
+        android:text="没有匹配的键"
+        android:visibility="gone" />
+</LinearLayout>

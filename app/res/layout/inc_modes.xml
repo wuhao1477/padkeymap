@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 适配方案卡：四张可选卡片，各带键位对照 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Card">
+
+    <LinearLayout style="@style/Row">
+        <TextView style="@style/T.Section" android:text="适配方案" />
+
+        <!-- 当前方案：卡片列表要滚动才看得全，这里常驻显示，省得找 -->
+        <TextView
+            android:id="@+id/tvCurrentMode"
+            style="@style/T.Badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/s2" />
+    </LinearLayout>
+
+    <TextView
+        style="@style/T.Hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/s1"
+        android:text="键盘习惯跟着人走，不跟着系统走。选一个匹配你习惯的，点一下即时生效。" />
+
+    <LinearLayout
+        android:id="@+id/modeBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/s3"
+        android:orientation="vertical" />
+</LinearLayout>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  主开关（胶囊）。不用平台 Switch 的原因：
+  平台 Switch 的 track 带固有透明度，tint 上去会变成一层发白的淡蓝，
+  和品牌主色对不上；自己画就能拿到准确的颜色，也更好控制尺寸。
+  selected = 已启用
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/primary_soft" />
+            <corners android:radius="999dp" />
+            <stroke android:width="1dp" android:color="@color/primary_soft_border" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/surface_variant" />
+            <corners android:radius="999dp" />
+            <stroke android:width="1dp" android:color="@color/outline_strong" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/muted_soft" />
+            <corners android:radius="999dp" />
+            <stroke android:width="1dp" android:color="@color/outline_strong" />
+        </shape>
+    </item>
+</selector>

@@ -44,13 +44,47 @@ public class Presets {
     public static final int EV_LEFTMETA  = 125, EV_RIGHTMETA = 126;
     public static final int EV_LEFTSHIFT = 42, EV_RIGHTSHIFT = 54;
 
-    /** 界面下拉/单选项的完整说明（顺序与 MODE_* 一致） */
-    public static final String[] MODE_LABELS = {
-        "macOS —— Ctrl 保持 Ctrl，语言切换键 → ⌘",
-        "Windows —— 一切照旧，语言切换键 → Win",
-        "macOS（Windows 键位习惯）—— Ctrl ↔ ⌘ 互换",
+    /** 界面单选项的短标题（顺序与 MODE_* 一致） */
+    public static final String[] MODE_TITLES = {
+        "macOS",
+        "Windows",
+        "macOS（Windows 键位习惯）",
         "自定义",
     };
+
+    /** 界面单选项的一句话说明 */
+    public static final String[] MODE_SUBTITLES = {
+        "Ctrl 不动，语言切换键当 ⌘",
+        "一切照旧，语言切换键当 Win",
+        "Ctrl 变 ⌘、Win 变 Ctrl —— 用 Windows 肌肉记忆控 Mac",
+        "你自己配的规则，不受预设影响",
+    };
+
+    /**
+     * 方案的键位摘要，用来在卡片上画一张小对照表。
+     * 每项是 {@code {物理键, 产出}}。
+     */
+    public static String[][] modeMap(int mode) {
+        switch (mode) {
+            case MODE_WINDOWS:
+                return new String[][]{
+                        {"Ctrl", "Ctrl"},
+                        {"Win", "Win"},
+                        {"Alt", "Alt"}};
+            case MODE_MACOS:
+                return new String[][]{
+                        {"Ctrl", "Ctrl"},
+                        {"Win", "⌘"},
+                        {"Alt", "⌥"}};
+            case MODE_MACOS_WINHABIT:
+                return new String[][]{
+                        {"Ctrl", "⌘"},
+                        {"Win", "Ctrl"},
+                        {"Alt", "⌥"}};
+            default:
+                return new String[0][];
+        }
+    }
 
     public static String modeName(int mode) {
         switch (mode) {

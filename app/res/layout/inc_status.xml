@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 运行状态卡：5 项自检，每行可点（点了执行对应修复） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Card">
+
+    <LinearLayout style="@style/Row">
+        <TextView style="@style/T.Section" android:text="运行状态" />
+        <Space style="@style/Spring" />
+        <TextView
+            android:id="@+id/tvHealth"
+            style="@style/T.Badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/statusBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/s3"
+        android:orientation="vertical" />
+
+    <Button
+        android:id="@+id/btnFixAll"
+        style="@style/Btn.Primary"
+        android:layout_width="match_parent"
+        android:layout_marginTop="@dimen/s3"
+        android:visibility="gone"
+        android:text="一键修复" />
+</LinearLayout>

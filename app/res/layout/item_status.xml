@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  状态行（item_status）：一行自检项。
+  整行可点 —— 点了就去执行对应的修复动作（开设置 / 授权 / 重启）。
+  右侧胶囊写「当前状态」，箭头暗示「可点」。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="@drawable/bg_row"
+    android:minHeight="@dimen/status_row_h"
+    android:paddingStart="@dimen/s3"
+    android:paddingEnd="@dimen/s2"
+    android:clickable="true"
+    android:focusable="true">
+
+    <View
+        android:id="@+id/dot"
+        android:layout_width="@dimen/dot_size"
+        android:layout_height="@dimen/dot_size"
+        android:background="@drawable/dot_ok" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="@dimen/s3"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/name"
+            style="@style/T.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/detail"
+            style="@style/T.Hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/pill"
+        style="@style/T.Badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/s2" />
+
+    <ImageView
+        android:id="@+id/arrow"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
+        android:layout_marginStart="@dimen/s1"
+        android:src="@drawable/ic_chevron_right"
+        android:tint="@color/text_tertiary"
+        android:contentDescription="@null" />
+</LinearLayout>

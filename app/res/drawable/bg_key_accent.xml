@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 键帽（主色）：用于「目标键」—— 强调这是我们要产出的键 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:top="2dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/key_accent_edge" />
+            <corners android:radius="@dimen/key_radius" />
+        </shape>
+    </item>
+    <item android:bottom="2dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/key_accent_bg" />
+            <corners android:radius="@dimen/key_radius" />
+            <stroke android:width="1dp" android:color="@color/key_accent_border" />
+        </shape>
+    </item>
+</layer-list>
