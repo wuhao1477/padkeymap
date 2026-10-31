@@ -105,7 +105,6 @@ static void releaseActive(void) {
 }
 
 static void handleKey(int code, int value) {
-    int mapped = 0;
     int scan = lastScan;
     lastScan = 0;   /* 扫描码只对紧随其后的那个按键有效，用完即清 */
 
@@ -124,7 +123,6 @@ static void handleKey(int code, int value) {
             for (int i = 0; i < m->ton; i++) { actTo[actTon++] = m->to[i]; emitKey(m->to[i], 1); }
             for (int i = 0; i < m->fromn; i++) actFrom[actFromn++] = m->from[i];
             for (int i = 0; i < m->fromn; i++) add(supp, &suppn, m->from[i]);
-            mapped = 1;
             out("K %d 1 1 %d", code, scan);
             return;
         }
@@ -140,7 +138,7 @@ static void handleKey(int code, int value) {
         if (actActive && has(actFrom, actFromn, code)) {
             int still = 0;
             for (int i = 0; i < actFromn; i++) if (has(held, heldn, actFrom[i])) still = 1;
-            if (!still) { releaseActive(); for (int i = 0; i < suppn; ) { if (1) suppn = 0; else break; } }
+            if (!still) { releaseActive(); suppn = 0; }   /* 组合结束，清空抑制表 */
             del(supp, &suppn, code);
             out("K %d 0 1 %d", code, scan);
             return;
@@ -157,6 +155,7 @@ static void handleKey(int code, int value) {
 }
 
 static void* reader(void* arg) {
+    (void) arg;
     struct input_event ev;
     while (running) {
         int maxfd = -1;
@@ -333,7 +332,11 @@ int main(void) {
                 int n = findAllKeyboards(paths, MAXKB);
                 for (int i = 0; i < n; i++) doGrab(paths[i]);
                 if (n > 0) { out("E 共独占 %d 个键盘（实际成功 %d 个）", n, kfdn);
-                if (kfdn == 0) out("E 严重错误：一个键盘都没抓到！按键无法拦截"); pthread_t th; pthread_create(&th, NULL, reader, NULL); pthread_detach(th); }
+                if (kfdn == 0) out("E 严重错误：一个键盘都没抓到！按键无法拦截");
+                pthread_t th;
+                pthread_create(&th, NULL, reader, NULL);
+                pthread_detach(th);
+            }
                 else out("E 未找到物理键盘设备");
                 break;
             }
