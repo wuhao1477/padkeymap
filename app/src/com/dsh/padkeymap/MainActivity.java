@@ -34,7 +34,7 @@ import java.util.List;
  * <p>界面分五块：
  * <ol>
  *   <li>状态与开关 —— Shizuku / 无障碍 / 引擎 / 输入法 四项自检 + 三个开关按钮</li>
- *   <li>方案选择 —— macOS / Windows / 自定义</li>
+ *   <li>方案选择 —— Windows / macOS / macOS(Windows 键位习惯) / 自定义</li>
  *   <li>实时按键监视 —— 引擎上报的每个按键（含「注入回读」验证行）</li>
  *   <li>映射规则列表 —— 当前生效的规则，可删除</li>
  *   <li>捕捉与手动添加 —— 抓源键/目标键，或从下拉框手选</li>
@@ -192,8 +192,12 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         // ================= 预设 =================
         title("④ 适配方案");
         RadioGroup rg = new RadioGroup(this);
-        String[] modes = {"macOS（Ctrl→Command，⊞→Option）", "Windows（⊞→Win，其余保持）", "自定义"};
-        for (int i = 0; i < modes.length; i++) { RadioButton rb = new RadioButton(this); rb.setId(1000 + i); rb.setText(modes[i]); rg.addView(rb); }
+        for (int i = 0; i < Presets.MODE_LABELS.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(1000 + i);
+            rb.setText(Presets.MODE_LABELS[i]);
+            rg.addView(rb);
+        }
         rg.check(1000 + Prefs.mode(this));
         rg.setOnCheckedChangeListener((g, id) -> {
             int mode = id - 1000;

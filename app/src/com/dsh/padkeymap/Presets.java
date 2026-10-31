@@ -3,59 +3,127 @@ package com.dsh.padkeymap;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 内置 Windows / macOS 适配方案（evdev 码） */
+/**
+ * 内置适配方案（全部用 Linux evdev 码）。
+ *
+ * <p>核心问题：<b>键盘习惯是跟着人走的，不是跟着系统走的。</b>
+ * <ul>
+ *   <li>Windows 习惯的人：复制粘贴按 <b>Ctrl+C/V</b>，开始菜单是 <b>Win</b> 键</li>
+ *   <li>macOS 习惯的人：复制粘贴按 <b>⌘+C/V</b>，⌘ 在空格左边</li>
+ * </ul>
+ * 所以同一个物理键在不同被控系统上该产出不同的键 —— 这就是「方案」的由来。
+ *
+ * <table border="1">
+ *   <tr><th>方案</th><th>Ctrl</th><th>Win/⌘ 键</th><th>语言切换键</th></tr>
+ *   <tr><td>{@link #MODE_WINDOWS}</td><td>Ctrl</td><td>Win</td><td>Win</td></tr>
+ *   <tr><td>{@link #MODE_MACOS}</td><td>Ctrl</td><td>⌘</td><td>⌘</td></tr>
+ *   <tr><td>{@link #MODE_MACOS_WINHABIT}</td><td><b>⌘</b></td><td><b>Ctrl</b></td><td>⌘</td></tr>
+ * </table>
+ *
+ * <p>{@code MODE_MACOS_WINHABIT} 就是 macOS 系统设置「键盘 → 修饰键」那页的
+ * <i>Control 键 → ⌘ Command 键</i> / <i>Command 键 → ^ Control 键</i> 互换，
+ * 只不过做在平板侧 —— 好处是不用改被控端，也不受 macOS「按设备分别设置」
+ * 的限制（UU远程 的虚拟键盘在被控端是另一个设备，那边的设置管不到它）。
+ */
 public class Presets {
 
-    public static final int MODE_MACOS   = 0;
-    public static final int MODE_WINDOWS = 1;
-    public static final int MODE_CUSTOM  = 2;
-    /** 数据版本，升级时自动重刷预设 */
-    public static final int SCHEMA = 10;
+    public static final int MODE_MACOS          = 0;
+    public static final int MODE_WINDOWS        = 1;
+    public static final int MODE_MACOS_WINHABIT = 2;
+    public static final int MODE_CUSTOM         = 3;
 
-    /** 语言切换键的 HID 消费页 usage（keylayout: key usage 0x0c0390 LANGUAGE_SWITCH） */
+    /** 数据结构版本。预设语义一变就 +1，旧数据自动重刷（见 {@link Prefs}） */
+    public static final int SCHEMA = 11;
+
+    /** 语言切换键的 HID 消费页 usage（keylayout 里是 {@code key usage 0x0c0390 LANGUAGE_SWITCH}） */
     public static final int SCAN_LANGUAGE = 0x000c0390;
 
     /* 常用 evdev 码 */
-    public static final int EV_LEFTCTRL = 29, EV_RIGHTCTRL = 97;
-    public static final int EV_LEFTALT = 56, EV_RIGHTALT = 100;
-    public static final int EV_LEFTMETA = 125, EV_RIGHTMETA = 126;
+    public static final int EV_LEFTCTRL  = 29, EV_RIGHTCTRL  = 97;
+    public static final int EV_LEFTALT   = 56, EV_RIGHTALT   = 100;
+    public static final int EV_LEFTMETA  = 125, EV_RIGHTMETA = 126;
     public static final int EV_LEFTSHIFT = 42, EV_RIGHTSHIFT = 54;
+
+    /** 界面下拉/单选项的完整说明（顺序与 MODE_* 一致） */
+    public static final String[] MODE_LABELS = {
+        "macOS —— Ctrl 保持 Ctrl，语言切换键 → ⌘",
+        "Windows —— 一切照旧，语言切换键 → Win",
+        "macOS（Windows 键位习惯）—— Ctrl ↔ ⌘ 互换",
+        "自定义",
+    };
 
     public static String modeName(int mode) {
         switch (mode) {
-            case MODE_MACOS:   return "macOS 方案";
-            case MODE_WINDOWS: return "Windows 方案";
-            default:           return "自定义";
+            case MODE_MACOS:          return "macOS 方案";
+            case MODE_WINDOWS:        return "Windows 方案";
+            case MODE_MACOS_WINHABIT: return "macOS 方案（Windows 键位习惯）";
+            default:                  return "自定义";
         }
     }
 
-    /** macOS：只把「语言切换键」映射成 Win/⌘；Ctrl / Alt / Shift 一律保持原样 */
-    public static List<Mapping> macOS() {
+    /** 语言切换键 → 目标键。靠 MSC_SCAN 匹配，它的 evdev 码是无意义的 KEY_UNKNOWN */
+    private static Mapping langKey(int target) {
+        Mapping m = new Mapping(new int[]{0}, new int[]{target}, true);
+        m.scan = SCAN_LANGUAGE;
+        return m;
+    }
+
+    /**
+     * 外接键盘上真实的 Win/⌘ 键 → 目标键。
+     * 系统会吞掉 {@code KEYCODE_META_*}，必须 consume=true 走桥接/直投通道才能送到 App。
+     */
+    private static void addMetaKeys(List<Mapping> l, int target) {
+        l.add(new Mapping(new int[]{EV_LEFTMETA},  new int[]{target}, true));
+        l.add(new Mapping(new int[]{EV_RIGHTMETA}, new int[]{target}, true));
+    }
+
+    /** Windows：一切照旧。Ctrl 是 Ctrl，语言切换键是 Win */
+    public static List<Mapping> windows() {
         List<Mapping> l = new ArrayList<>();
-        // 语言切换键 → Win/⌘（靠 MSC_SCAN 匹配，它的 evdev 码是 KEY_UNKNOWN）
-        Mapping lang = new Mapping(new int[]{0}, new int[]{EV_LEFTMETA}, true);
-        lang.scan = SCAN_LANGUAGE;
-        l.add(lang);
-        // 外接键盘上真实的 Win 键：系统会吞掉，必须走桥接/直投通道才能到 App
-        l.add(new Mapping(new int[]{EV_LEFTMETA},  new int[]{EV_LEFTMETA},  true));
-        l.add(new Mapping(new int[]{EV_RIGHTMETA}, new int[]{EV_RIGHTMETA}, true));
+        l.add(langKey(EV_LEFTMETA));
+        addMetaKeys(l, EV_LEFTMETA);
         return l;
     }
 
-    /** Windows：只把「语言切换键」映射成 Win；Ctrl / Alt 保持原样 */
-    public static List<Mapping> windows() {
+    /**
+     * macOS：Ctrl 保持 Ctrl，语言切换键给 ⌘。
+     * 适合本来就习惯 Mac 键位的人 —— 语言切换键正好落在 ⌘ 该在的位置。
+     */
+    public static List<Mapping> macOS() {
         List<Mapping> l = new ArrayList<>();
-        Mapping lang = new Mapping(new int[]{0}, new int[]{EV_LEFTMETA}, true);
-        lang.scan = SCAN_LANGUAGE;
-        l.add(lang);
-        l.add(new Mapping(new int[]{EV_LEFTMETA},  new int[]{EV_LEFTMETA},  true));
-        l.add(new Mapping(new int[]{EV_RIGHTMETA}, new int[]{EV_RIGHTMETA}, true));
+        l.add(langKey(EV_LEFTMETA));
+        addMetaKeys(l, EV_LEFTMETA);
+        return l;
+    }
+
+    /**
+     * macOS + Windows 键位习惯：<b>Ctrl ↔ ⌘ 互换</b>。
+     *
+     * <p>这样按 Ctrl+C / Ctrl+V 在被控 Mac 上就是 ⌘+C / ⌘+V，与 Windows 上的
+     * 肌肉记忆一致。代价是 Ctrl 键的位置变成了 ⌘，所以真正的 ⌘ 位置（空格左边）
+     * 反过来给 Ctrl —— 两侧对称，与 macOS「修饰键」设置页的做法一致。
+     */
+    public static List<Mapping> macOSWinHabit() {
+        List<Mapping> l = new ArrayList<>();
+        l.add(langKey(EV_LEFTMETA));
+
+        // Ctrl → ⌘
+        l.add(new Mapping(new int[]{EV_LEFTCTRL},  new int[]{EV_LEFTMETA}, true));
+        l.add(new Mapping(new int[]{EV_RIGHTCTRL}, new int[]{EV_LEFTMETA}, true));
+
+        // ⌘/Win → Ctrl（与上面对调）
+        addMetaKeys(l, EV_LEFTCTRL);
+
+        // Alt / Shift 不动
         return l;
     }
 
     public static List<Mapping> forMode(int mode) {
-        if (mode == MODE_MACOS)   return macOS();
-        if (mode == MODE_WINDOWS) return windows();
-        return new ArrayList<>();
+        switch (mode) {
+            case MODE_MACOS:          return macOS();
+            case MODE_WINDOWS:        return windows();
+            case MODE_MACOS_WINHABIT: return macOSWinHabit();
+            default:                  return new ArrayList<>();
+        }
     }
 }

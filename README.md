@@ -152,17 +152,45 @@ App 内置看门狗（每 8 秒）自动重放配置（`UinputInjector.autoConfi
 
 ---
 
-## 六、当前映射表
+## 六、适配方案
 
-| 源键 | 目标 | 匹配方式 |
-|---|---|---|
-| **语言切换键** | **Win / ⌘ (Meta)** | MSC_SCAN `0x0c0390` |
-| Meta 左 / 右（外接键盘） | Win / ⌘ (Meta) | evdev 125 / 126 |
-| **Ctrl 左 / 右** | 不映射，原样透传 | — |
-| Alt / Shift / 字母数字 / 符号 | 不映射，原样透传 | — |
-| 方向键 ×4 | 原样（走直投/注入） | — |
+**核心问题：键盘习惯是跟着人走的，不是跟着系统走的。**
+Windows 习惯的人按 `Ctrl+C/V` 复制粘贴，Mac 习惯的人按 `⌘+C/V`。
+所以同一个物理键在不同被控系统上该产出不同的键。
 
----
+| 方案 | 左Ctrl | Win/⌘ 键 | 语言切换键 | 适合谁 |
+|---|---|---|---|---|
+| **Windows** | Ctrl | Win | Win | 远程控 Windows |
+| **macOS** | Ctrl | ⌘ | ⌘ | 本来就用 Mac 的人 |
+| **macOS（Windows 键位习惯）** | **⌘** | **Ctrl** | ⌘ | **用 Windows 肌肉记忆远程控 Mac** |
+
+第三个方案就是 macOS「系统设置 → 键盘 → 修饰键」那页的
+*Control 键 → ⌘ Command 键* / *Command 键 → ^ Control 键* 互换，
+只不过做在平板侧 —— **不用改被控端**，也不受 macOS「按设备分别设置」的限制
+（UU远程 的虚拟键盘在被控端是另一个设备，那边的设置管不到它）。
+
+Alt / Shift 一律保持原样。
+
+### 切换方案
+
+```bash
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_MODE --ei mode 0 -f 0x01000000'   # macOS
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_MODE --ei mode 1 -f 0x01000000'   # Windows
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_MODE --ei mode 2 -f 0x01000000'   # macOS(Windows 键位)
+```
+
+也可以直接在 App 的「④ 适配方案」里点选。
+
+### 实测（内置浏览器 JS 探针读出的原始事件）
+
+```
+Windows 方案:            左Ctrl → key=Control code=ControlLeft
+                        Win键 → key=Meta    code=MetaLeft
+macOS 方案:              左Ctrl → key=Control code=ControlLeft
+macOS(Windows 键位):     左Ctrl → key=Meta    code=MetaLeft   ← Ctrl 变 ⌘
+                        Win键 → key=Control code=ControlLeft ← ⌘ 变 Ctrl
+```
+
 
 ## 七、验证方法
 
