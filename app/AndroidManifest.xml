@@ -98,6 +98,7 @@
                 <action android:name="com.dsh.padkeymap.WV_READ" />
                 <action android:name="com.dsh.padkeymap.WV_EVAL" />
                 <action android:name="com.dsh.padkeymap.SET_CHANNEL" />
+                <action android:name="com.dsh.padkeymap.SET_WINKEY" />
             </intent-filter>
         </receiver>
 

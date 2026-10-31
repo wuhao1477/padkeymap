@@ -74,7 +74,47 @@ static void emit(int type, int code, int value) {
     ev.type = type; ev.code = code; ev.value = value;
     if (ufd >= 0) { ssize_t w = write(ufd, &ev, sizeof(ev)); (void)w; }
 }
-static void emitKey(int code, int value) { emit(EV_KEY, code, value); emit(EV_SYN, SYN_REPORT, 0); }
+/*
+ * evdev 码 → HID usage 的对照表。
+ *
+ * 为什么要它：真实键盘的每个按键事件前面都有一个 EV_MSC/MSC_SCAN，值是
+ * (HID_USAGE_PAGE_KEYBOARD << 16) | usage —— 例如左 Meta 是 0x000700e3。
+ * Android 把它原样存进 KeyEvent.getScanCode()。
+ *
+ * 我们的 uinput 虚拟键盘如果不发 MSC_SCAN，注入出来的键 scanCode 就是裸 evdev 码
+ * （如 125），跟真机不一致 —— 上层的按键转发/浏览器识别可能因此认不出来。
+ */
+typedef struct { unsigned short ev; unsigned short usage; } HidMap;
+static const HidMap HID_MAP[] = {
+    {1,0x29},{2,0x1e},{3,0x1f},{4,0x20},{5,0x21},{6,0x22},{7,0x23},{8,0x24},
+    {9,0x25},{10,0x26},{11,0x27},{12,0x2d},{13,0x2e},{14,0x2a},{15,0x2b},
+    {16,0x14},{17,0x1a},{18,0x08},{19,0x15},{20,0x17},{21,0x1c},{22,0x18},
+    {23,0x0c},{24,0x12},{25,0x13},{26,0x2f},{27,0x30},{28,0x28},{29,0xe0},
+    {30,0x04},{31,0x16},{32,0x07},{33,0x09},{34,0x0a},{35,0x0b},{36,0x0d},
+    {37,0x0e},{38,0x0f},{39,0x33},{40,0x34},{41,0x35},{42,0xe1},{43,0x31},
+    {44,0x1d},{45,0x1b},{46,0x06},{47,0x19},{48,0x05},{49,0x11},{50,0x10},
+    {51,0x36},{52,0x37},{53,0x38},{54,0xe5},{55,0x55},{56,0xe2},{57,0x2c},
+    {58,0x39},{59,0x3a},{60,0x3b},{61,0x3c},{62,0x3d},{63,0x3e},{64,0x3f},
+    {65,0x40},{66,0x41},{67,0x42},{68,0x43},{87,0x44},{88,0x45},
+    {96,0x62},{97,0xe4},{98,0x63},{99,0x46},{100,0xe6},{102,0x4a},{103,0x52},
+    {104,0x4b},{105,0x50},{106,0x4f},{107,0x4d},{108,0x51},{109,0x4e},
+    {110,0x49},{111,0x4c},{113,0x48},{114,0x49},{115,0x80},{116,0x66},
+    {119,0x65},{121,0x2c},{125,0xe3},{126,0xe7},{127,0x65},
+};
+
+static unsigned int hidUsageOf(int ev) {
+    for (unsigned i = 0; i < sizeof(HID_MAP) / sizeof(HID_MAP[0]); i++)
+        if (HID_MAP[i].ev == ev) return (0x07u << 16) | HID_MAP[i].usage;
+    return 0;
+}
+
+/* 发键前先补 MSC_SCAN，让注入出来的键跟真机一样带 HID usage */
+static void emitKey(int code, int value) {
+    unsigned int usage = hidUsageOf(code);
+    if (usage) emit(EV_MSC, MSC_SCAN, (int) usage);
+    emit(EV_KEY, code, value);
+    emit(EV_SYN, SYN_REPORT, 0);
+}
 
 static int has(int* arr, int n, int v) { for (int i = 0; i < n; i++) if (arr[i] == v) return 1; return 0; }
 static void add(int* arr, int* n, int v) { if (!has(arr, *n, v) && *n < MAXK) arr[(*n)++] = v; }
@@ -351,15 +391,9 @@ int main(void) {
                 int ic = 0, iv = 0;
                 char* ip = strchr(line + 2, ' ');
                 if (ip) { *ip = 0; ic = atoi(line + 2); iv = atoi(ip + 1); }
-                if (ic > 0 && ufd >= 0) {
-                    struct input_event e2;
-                    memset(&e2, 0, sizeof(e2));
-                    e2.type = EV_KEY; e2.code = (unsigned short) ic; e2.value = iv;
-                    write(ufd, &e2, sizeof(e2));
-                    memset(&e2, 0, sizeof(e2));
-                    e2.type = EV_SYN; e2.code = SYN_REPORT; e2.value = 0;
-                    write(ufd, &e2, sizeof(e2));
-                }
+                /* 走 emitKey 而不是裸写 —— 这样会一并带上 MSC_SCAN，
+                   注入出来的键跟真机一致（绕过的是映射逻辑，不是发送逻辑） */
+                if (ic > 0) emitKey(ic, iv);
                 break;
             }
             case 'Z': {

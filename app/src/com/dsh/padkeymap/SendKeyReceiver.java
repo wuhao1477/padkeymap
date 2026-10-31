@@ -40,6 +40,7 @@ public class SendKeyReceiver extends BroadcastReceiver {
     // 必须与 AndroidManifest.xml 里的 <action> 保持一致
     public static final String A_SET_MODE    = "com.dsh.padkeymap.SET_MODE";
     public static final String A_SET_CHANNEL = "com.dsh.padkeymap.SET_CHANNEL";
+    public static final String A_SET_WINKEY  = "com.dsh.padkeymap.SET_WINKEY";
     public static final String A_DAEMON_CMD  = "com.dsh.padkeymap.DAEMON_CMD";
     public static final String A_SEND_KEY    = "com.dsh.padkeymap.SEND_KEY";
     public static final String A_WV_PROBE    = "com.dsh.padkeymap.WV_PROBE";
@@ -57,6 +58,9 @@ public class SendKeyReceiver extends BroadcastReceiver {
                 return;
             case A_SET_CHANNEL:
                 setChannel(intent.getIntExtra("ch", UinputInjector.CH_AUTO));
+                return;
+            case A_SET_WINKEY:
+                setWinKey(ctx, intent.getIntExtra("right", 0));
                 return;
             case A_DAEMON_CMD:
                 sendDaemonCmd(ctx, intent.getStringExtra("cmd"));
@@ -92,6 +96,14 @@ public class SendKeyReceiver extends BroadcastReceiver {
     private void setChannel(int ch) {
         UinputInjector.metaChannel = ch;
         Log.i(TAG, "Meta 通道已设为 " + ch + "（0=自动 1=IME 2=uinput 3=both）");
+    }
+
+    /** right=0 → 左 Win(125)，right=1 → 右 Win(126) */
+    private void setWinKey(Context ctx, int right) {
+        UinputInjector.winKeyEvdev = right != 0 ? 126 : 125;
+        UinputInjector inj = UinputInjector.get(ctx);
+        if (inj != null && inj.isReady()) inj.setMaps(Prefs.maps(ctx));
+        Log.i(TAG, "语言键目标已设为 " + (right != 0 ? "右 Win(126)" : "左 Win(125)"));
     }
 
     private void sendDaemonCmd(Context ctx, String cmd) {

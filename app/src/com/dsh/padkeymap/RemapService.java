@@ -70,6 +70,7 @@ public class RemapService extends AccessibilityService {
                             && (dev.getKeyboardType() == 2);
                     String msg = "↩ 注入回读: " + KeyNames.name(event.getKeyCode())
                                + "  keycode=" + event.getKeyCode()
+                               + "  scanCode=" + event.getScanCode()
                                + "  flags=0x" + Integer.toHexString(event.getFlags())
                                + "  src=0x" + Integer.toHexString(event.getSource())
                                + "  dev=" + devInfo

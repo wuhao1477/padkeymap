@@ -68,6 +68,15 @@ public class UinputInjector {
     public static final String OUR_IME = "com.dsh.padkeymap/.PadKeyMapIme";
 
     public static final int CH_AUTO = 0, CH_IME = 1, CH_UINPUT = 2, CH_BOTH = 3;
+
+    /**
+     * 语言切换键映射成哪个 Win 键：{@link #EV_LEFTMETA}(125) 或 {@link #EV_RIGHTMETA}(126)。
+     *
+     * <p>做成运行时可切是因为：左 Win / 右 Win 在 Windows 侧的处理路径不同 ——
+     * 实体左 Win 会同时触发开始菜单和浏览器，而某些远控被控端注入左 Win 时
+     * 浏览器收不到（只弹开始菜单）。遇到这种情况可以切到右 Win 试试。
+     */
+    public static volatile int winKeyEvdev = EV_LEFTMETA;
     /** Meta 发送通道：0=自动(IME 可用就 IME) 1=只用 IME 2=只用 uinput 3=两条都发 */
     public static volatile int metaChannel = CH_BOTH;
 
@@ -336,7 +345,8 @@ public class UinputInjector {
             Log.i(TAG, "IME 桥接发送 evdev=" + ev + " down=" + down + " ok=" + ok);
         }
         if ((ch == CH_AUTO && !imeOk) || ch == CH_UINPUT || ch == CH_BOTH) {
-            for (int t : targets) sendRaw(isMeta(t) ? EV_LEFTMETA : t, down);
+            // 保留目标键原本的左右 —— 左 Win 和右 Win 在 Windows/浏览器里的处理路径不同
+            for (int t : targets) sendRaw(t, down);
             Log.i(TAG, "uinput 注入 evdev=" + ev + " down=" + down);
         }
     }
@@ -421,9 +431,10 @@ public class UinputInjector {
         boolean webViewActive = wv != null && wv.isReady();
 
         for (Mapping m : maps) {
-            // 按 MSC_SCAN 匹配的规则
+            // 按 MSC_SCAN 匹配的规则（语言切换键）—— 目标键可运行时切换左/右 Win
             if (m.scan != 0) {
-                synchronized (scanBridge) { scanBridge.put(m.scan, m.to.clone()); }
+                int[] tg = new int[]{ winKeyEvdev };
+                synchronized (scanBridge) { scanBridge.put(m.scan, tg); }
                 if (swallowScan.length() > 2) swallowScan.append(',');
                 swallowScan.append(Integer.toHexString(m.scan));
                 continue;
