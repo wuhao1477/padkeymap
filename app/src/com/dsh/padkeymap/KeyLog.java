@@ -6,8 +6,11 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-/** 进程内共享的实时按键日志 + 捕捉状态 */
+/** 进程内共享的实时按键日志 + 按键捕捉状态 */
 public class KeyLog {
+
+    /** 一条日志（时间 + 文本） */
+
     public static class Entry {
         public final String time;
         public final String text;
@@ -36,11 +39,11 @@ public class KeyLog {
 
     public static void setListener(Runnable r) { listener = r; }
 
-    // ---------- 捕捉模式 ----------
+    // ---------- 按键捕捉（主界面「捕捉源键/目标键」用）----------
+    /** 是否处于捕捉模式 */
     public static volatile boolean capturing = false;
-    public static volatile boolean captureTarget = false;   // false=捕源键 true=捕目标键
+    /** false = 捕源键，true = 捕目标键 */
+    public static volatile boolean captureTarget = false;
+    /** 捕捉到的 Android keycode */
     public static final List<Integer> captured = new ArrayList<>();
-    public static volatile Runnable captureDone;
-    /** 捕捉模式：只记录，不做映射 */
-    public static volatile boolean passThrough = false;
 }

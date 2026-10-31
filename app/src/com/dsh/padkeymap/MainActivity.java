@@ -346,9 +346,8 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         }).start();
     }
 
+    /** 重放映射表（改预设/改通道后调用） */
     private void reloadService() {
-        RemapService s = RemapService.get();
-        if (s != null) s.reload();
         UinputInjector inj = UinputInjector.get(this);
         if (inj != null && inj.isReady()) inj.setMaps(Prefs.maps(this));
     }

@@ -8,10 +8,18 @@ import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * 无障碍服务：现在是「监视 + 兜底」角色。
- * 主力引擎是 padkeymapd（EVIOCGRAB 独占物理键盘，在 evdev 层完成映射），
+ * 无障碍服务 —— 「回读 + 捕捉」角色，不做映射。
+ *
+ * <p>主力引擎是 {@code padkeymapd}（EVIOCGRAB 独占物理键盘，在 evdev 层完成映射），
  * 所以正常情况下这里收不到物理键盘事件 —— 这正是我们要的（系统看不到原始键）。
- * 只有当独占失败时，这里的直通日志能帮我们看清按键。
+ *
+ * <h3>两个必须注意的点</h3>
+ * <ol>
+ *   <li><b>onKeyEvent 一律返回 false</b>：返回 true 会把按键消费掉，
+ *       同层的其他无障碍服务（如 UU远程的「键盘外设」）就收不到了。</li>
+ *   <li>这里能拿到被系统吞掉的 Meta 键 —— 它跑在 {@code PhoneWindowManager} 之前，
+ *       所以「注入回读」日志是验证 Win 键是否真正送达的最佳观测点。</li>
+ * </ol>
  */
 public class RemapService extends AccessibilityService {
     public static final String TAG = "PadKeyMap";
@@ -34,8 +42,6 @@ public class RemapService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
     @Override public void onDestroy() { sInstance = null; super.onDestroy(); }
-
-    public void reload() { /* 映射由 daemon 负责 */ }
 
     private boolean isInjected(int deviceId) {
         if (deviceId < 0) return true;
