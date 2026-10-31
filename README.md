@@ -321,6 +321,37 @@ for ev in 17 17 17 52 37 18 21 48 24 30 19 32 20 18 31 20 52 46 49; do key $ev; 
 
 ---
 
+## 八点八、已知现象：开始菜单弹了，但浏览器检测不到 Win
+
+**症状**：远控电脑上，按语言切换键 → Windows 开始菜单弹出，但网页键盘检测收不到 Win。
+而**实体 Win 键两条都能触发**。Mac 被控端没这个问题。
+
+**已经查清的**
+
+| 事实 | 证据 |
+|---|---|
+| Win 键确实到了电脑 | 开始菜单弹出 |
+| 我们的注入事件通过 UU远程 全部准入判据 | `flags=0x8 src=0x101 dev=type2` |
+| UU远程 只把 **keycode** 转发给被控端 | 反编译：`Ba.a.d(keyCode, down)`，`getScanCode()` 只用在手柄分支 |
+| uinput 侧现在与真机一致 | `EV_MSC MSC_SCAN 000700e3` + `EV_KEY KEY_LEFTMETA` |
+
+**推测（未验证）**：Windows 的开始菜单由 shell 的 **VK 码**驱动，而浏览器的
+`event.code` 依赖 **SCAN CODE**。UU远程 的 Windows 被控端注入 Win 键时可能没带
+正确的扫描码，于是 shell 认得出、浏览器认不出。这属于**被控端行为**，本 App 改不了。
+
+**可以试的**
+
+```bash
+# 切成「右 Win」—— 左/右 Win 在 Windows 侧处理路径不同
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_WINKEY --ei right 1 -f 0x01000000'
+# 切回「左 Win」
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_WINKEY --ei right 0 -f 0x01000000'
+```
+
+另外可尝试：**更新 Windows 被控端**（旧版被控端已知会降级输入处理）。
+
+---
+
 ## 九、常见故障排查
 
 | 症状 | 原因 | 处理 |
