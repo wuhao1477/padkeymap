@@ -6,6 +6,7 @@ PLAT=$SDK/platforms/android-34/android.jar
 APP=/root/padkeymap/app
 OUT=/root/padkeymap/out
 rm -rf "$OUT"; mkdir -p "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex"
+mkdir -p "$APP/assets"   # 空目录不入 git，干净克隆时得自己建
 
 echo "[0/7] 编译 native 引擎 padkeymapd"
 if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
