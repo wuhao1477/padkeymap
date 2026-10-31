@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PadKeyMap 键盘映射</string>
+    <string name="service_label">PadKeyMap 键盘映射</string>
+    <string name="service_desc">拦截磁吸键盘按键并按预设/自定义规则重新映射，支持 Windows / macOS 适配方案。</string>
+    <string name="ime_label">PadKeyMap 桥接输入法</string>
+</resources>

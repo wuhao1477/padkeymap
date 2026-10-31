@@ -1,0 +1,423 @@
+/*
+ * PadKeyMap 引擎 v2 —— 在 evdev 层独占物理键盘，彻底拦掉系统看不到的键
+ * （例如语言切换键 204 会触发 ZUI 语音助手，必须抢在系统 InputReader 之前）
+ *
+ * stdin 命令：
+ *   G <event节点>            独占抓取（EVIOCGRAB）
+ *   A                        自动识别物理键盘并独占
+ *   M <映射表>               设置映射，格式  f1,f2>t1,t2>c;f1>t1>c  （全部是 evdev 码）
+ *   C                        清空映射
+ *   U                        释放独占
+ *   T <evdev>                测试注入一个键（按下+抬起）
+ *   X <evdev,...>            设置"只上报不转发"的键（交给 IME/WebView 发送）
+ *   XA                       吞掉所有键（WebView 激活时用，全键直投）
+ *   S <hex,...>              按 MSC_SCAN 吞键（HID usage 匹配，如 c0390）
+ *   Z <evdev> <hexscan>      测试：带扫描码按一下（走完整链路）
+ *   I <evdev> <0|1>          直写 uinput（绕过映射，供 App 兜底注入用，防止死循环）
+ *   P <evdev>                测试按下
+ *   L <evdev>                测试抬起
+ *   Q                        退出
+ * stdout 事件：
+ *   R                        就绪
+ *   K <evdev> <value> <0|1>  按键（0=直通 1=已映射/已拦截）
+ *   E <msg>                  错误
+ */
+#define _GNU_SOURCE
+#include <linux/uinput.h>
+#include <linux/input.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <pthread.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
+
+#define MAXK 8
+#define MAXMAP 128
+
+typedef struct { int from[MAXK]; int fromn; int to[MAXK]; int ton; int consume; } Map;
+
+static int ufd = -1;
+static int kfd = -1;
+/* 多键盘支持：最多同时独占 MAXKB 个物理键盘 */
+#define MAXKB 8
+static int kfds[MAXKB];
+static int kfdn = 0;
+static volatile int running = 1;
+
+static Map maps[MAXMAP];
+static int mapn = 0;
+
+static int held[MAXK];  static int heldn = 0;        /* 当前按下的物理键 */
+static int supp[MAXK];  static int suppn = 0;        /* 已被吞掉的物理键 */
+static int lastScan = 0;                             /* 最近一次 MSC_SCAN（HID usage） */
+static int actTo[MAXK]; static int actTon = 0;       /* 当前注入的目标键 */
+static int swl[64]; static int swln = 0;             /* 只上报不转发的键（IME 桥接） */
+static int swallowAll = 0;                           /* 1 = 吞掉所有键 */
+static int sws[32]; static int swsn = 0;             /* 按 MSC_SCAN 吞的键 */
+static int actFrom[MAXK]; static int actFromn = 0;
+static int actActive = 0;
+
+#include <stdarg.h>
+static void out(const char* fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    vfprintf(stdout, fmt, ap); va_end(ap);
+    fputc('\n', stdout); fflush(stdout);
+}
+
+static void emit(int type, int code, int value) {
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = type; ev.code = code; ev.value = value;
+    if (ufd >= 0) { ssize_t w = write(ufd, &ev, sizeof(ev)); (void)w; }
+}
+static void emitKey(int code, int value) { emit(EV_KEY, code, value); emit(EV_SYN, SYN_REPORT, 0); }
+
+static int has(int* arr, int n, int v) { for (int i = 0; i < n; i++) if (arr[i] == v) return 1; return 0; }
+static void add(int* arr, int* n, int v) { if (!has(arr, *n, v) && *n < MAXK) arr[(*n)++] = v; }
+static void del(int* arr, int* n, int v) { for (int i = 0; i < *n; i++) if (arr[i] == v) { arr[i] = arr[--(*n)]; return; } }
+
+/* held 与 m->from 完全一致 */
+static int matchExact(Map* m) {
+    if (heldn != m->fromn) return 0;
+    for (int i = 0; i < m->fromn; i++) if (!has(held, heldn, m->from[i])) return 0;
+    return 1;
+}
+/* held 是某个映射的真前缀 */
+static int isPrefix(void) {
+    for (int i = 0; i < mapn; i++) {
+        Map* m = &maps[i];
+        if (heldn >= m->fromn) continue;
+        int ok = 1;
+        for (int j = 0; j < heldn; j++) if (!has(m->from, m->fromn, held[j])) { ok = 0; break; }
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+static void releaseActive(void) {
+    if (!actActive) return;
+    for (int i = 0; i < actTon; i++) emitKey(actTo[i], 0);
+    actActive = 0; actTon = 0; actFromn = 0;
+}
+
+static void handleKey(int code, int value) {
+    int mapped = 0;
+    int scan = lastScan;
+    lastScan = 0;   /* 扫描码只对紧随其后的那个按键有效，用完即清 */
+
+    /* IME 桥接 / WebView 直投：只上报，不转发（支持按 evdev 或 MSC_SCAN 匹配） */
+    if (swallowAll || has(swl, swln, code) || (scan && has(sws, swsn, scan))) {
+        out("K %d %d 2 %d", code, value, scan);
+        return;
+    }
+
+    if (value == 1) {                     /* 按下 */
+        add(held, &heldn, code);
+        Map* m = NULL;
+        for (int i = 0; i < mapn; i++) if (matchExact(&maps[i])) { m = &maps[i]; break; }
+        if (m && !actActive) {
+            actActive = 1; actTon = 0; actFromn = 0;
+            for (int i = 0; i < m->ton; i++) { actTo[actTon++] = m->to[i]; emitKey(m->to[i], 1); }
+            for (int i = 0; i < m->fromn; i++) actFrom[actFromn++] = m->from[i];
+            for (int i = 0; i < m->fromn; i++) add(supp, &suppn, m->from[i]);
+            mapped = 1;
+            out("K %d 1 1 %d", code, scan);
+            return;
+        }
+        if (isPrefix()) { add(supp, &suppn, code); out("K %d 1 1 %d", code, scan); return; }
+        if (actActive && has(actFrom, actFromn, code)) { out("K %d 1 1 %d", code, scan); return; }
+        out("K %d 1 0 %d", code, scan);
+        emitKey(code, value);
+        return;
+    }
+
+    if (value == 0) {                     /* 抬起 */
+        del(held, &heldn, code);
+        if (actActive && has(actFrom, actFromn, code)) {
+            int still = 0;
+            for (int i = 0; i < actFromn; i++) if (has(held, heldn, actFrom[i])) still = 1;
+            if (!still) { releaseActive(); for (int i = 0; i < suppn; ) { if (1) suppn = 0; else break; } }
+            del(supp, &suppn, code);
+            out("K %d 0 1 %d", code, scan);
+            return;
+        }
+        if (has(supp, suppn, code)) { del(supp, &suppn, code); out("K %d 0 1 %d", code, scan); return; }
+        out("K %d 0 0 %d", code, scan);
+        emitKey(code, value);
+        return;
+    }
+    /* value == 2 自动重复 */
+    if (has(supp, suppn, code) || (actActive && has(actFrom, actFromn, code))) { out("K %d 2 1 %d", code, scan); return; }
+    out("K %d 2 0 %d", code, scan);
+    emitKey(code, value);
+}
+
+static void* reader(void* arg) {
+    struct input_event ev;
+    while (running) {
+        int maxfd = -1;
+        fd_set f; FD_ZERO(&f);
+        for (int i = 0; i < kfdn; i++) { FD_SET(kfds[i], &f); if (kfds[i] > maxfd) maxfd = kfds[i]; }
+        if (maxfd < 0) { usleep(100000); continue; }
+        struct timeval tv = {0, 200000};
+        int r = select(maxfd + 1, &f, NULL, NULL, &tv);
+        if (r <= 0) continue;
+        for (int i = 0; i < kfdn; i++) {
+            if (!FD_ISSET(kfds[i], &f)) continue;
+            ssize_t n = read(kfds[i], &ev, sizeof(ev));
+            if (n != (ssize_t)sizeof(ev)) continue;
+            if (ev.type == EV_MSC && ev.code == MSC_SCAN) { lastScan = ev.value; }
+            else if (ev.type == EV_KEY) handleKey(ev.code, ev.value);
+            else if (ev.type == EV_SYN) { /* 直通事件在 emitKey 内处理 */ }
+            else { emit(ev.type, ev.code, ev.value); }
+        }
+    }
+    return NULL;
+}
+
+static void parseMaps(char* s) {
+    mapn = 0;
+    char* save1 = NULL;
+    for (char* tok = strtok_r(s, ";", &save1); tok && mapn < MAXMAP; tok = strtok_r(NULL, ";", &save1)) {
+        char* p1 = strchr(tok, '>'); if (!p1) continue; *p1 = 0;
+        char* p2 = strchr(p1 + 1, '>'); if (!p2) continue; *p2 = 0;
+        Map* m = &maps[mapn];
+        m->fromn = 0; m->ton = 0; m->consume = atoi(p2 + 1);
+        char* s2 = NULL;
+        for (char* t = strtok_r(tok, ",", &s2); t && m->fromn < MAXK; t = strtok_r(NULL, ",", &s2)) m->from[m->fromn++] = atoi(t);
+        s2 = NULL;
+        for (char* t = strtok_r(p1 + 1, ",", &s2); t && m->ton < MAXK; t = strtok_r(NULL, ",", &s2)) m->to[m->ton++] = atoi(t);
+        if (m->fromn && m->ton) mapn++;
+    }
+    out("E 映射表已更新：%d 条", mapn);
+}
+
+static int setupUinput(void) {
+    ufd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    if (ufd < 0) { out("E open /dev/uinput 失败: %s", strerror(errno)); return 0; }
+    ioctl(ufd, UI_SET_EVBIT, EV_KEY);
+    ioctl(ufd, UI_SET_EVBIT, EV_SYN);
+    ioctl(ufd, UI_SET_EVBIT, EV_MSC);
+    ioctl(ufd, UI_SET_MSCBIT, MSC_SCAN);
+    /* 跳过四个方向键：四键齐全会让系统加上 SOURCE_DPAD，Chrome/UU远程 等会拒收整个设备的事件。
+       方向键已改由 WebView 直投 / Shizuku 注入，虚拟键盘不需要它们。 */
+    for (int k = 1; k <= 0xFF; k++) {
+        if (k == KEY_UP || k == KEY_DOWN || k == KEY_LEFT || k == KEY_RIGHT) continue;
+        ioctl(ufd, UI_SET_KEYBIT, k);
+    }
+    for (int k = 0x160; k <= 0x2FF; k++) ioctl(ufd, UI_SET_KEYBIT, k);
+    struct uinput_setup us;
+    memset(&us, 0, sizeof(us));
+    us.id.bustype = BUS_USB;
+    us.id.vendor = 0x1234; us.id.product = 0x5678; us.id.version = 2;
+    snprintf(us.name, UINPUT_MAX_NAME_SIZE, "PadKeyMap Virtual Keyboard");
+    if (ioctl(ufd, UI_DEV_SETUP, &us) < 0) { out("E UI_DEV_SETUP 失败: %s", strerror(errno)); return 0; }
+    if (ioctl(ufd, UI_DEV_CREATE) < 0) { out("E UI_DEV_CREATE 失败: %s", strerror(errno)); return 0; }
+    return 1;
+}
+
+static int hasKeyBit(int fd, int code) {
+    unsigned long bits[(KEY_MAX / 8) + 2];
+    memset(bits, 0, sizeof(bits));
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) < 0) return 0;
+    /* 位图是字节数组，必须按字节索引（之前按 unsigned long 索引是错的） */
+    const unsigned char* b = (const unsigned char*)bits;
+    return (b[code / 8] >> (code % 8)) & 1;
+}
+
+/* 统计设备声明的 KEY 能力数量 */
+static int countKeyBits(int fd) {
+    unsigned long bits[(KEY_MAX / 8) + 2];
+    memset(bits, 0, sizeof(bits));
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) < 0) return 0;
+    const unsigned char* b = (const unsigned char*)bits;
+    int n = 0;
+    for (int k = 0; k < KEY_MAX; k++) if ((b[k / 8] >> (k % 8)) & 1) n++;
+    return n;
+}
+
+/* 扫描 /dev/input/event*，把「带完整字母键、且不是我们自己虚拟键盘」的全部找出来 */
+static int findAllKeyboards(char paths[][64], int max) {
+    int n = 0;
+    for (int i = 0; i < 40 && n < max; i++) {
+        char path[64];
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) continue;
+        char name[128];
+        memset(name, 0, sizeof(name));
+        ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+        /* 抓取条件：① 完整字母键盘  ② 或 功能键行/消费键节点（>=8 个 KEY 且非触摸板）
+           磁吸键盘是多接口设备：主键盘在 eventN，功能键（语言切换/BACK/亮度…）在另一个节点 */
+        int fullKb = hasKeyBit(fd, KEY_LEFTCTRL) && hasKeyBit(fd, KEY_A) && hasKeyBit(fd, KEY_SPACE);
+        int keyCount = countKeyBits(fd);
+        int fnRow = (keyCount >= 8) && (hasKeyBit(fd, KEY_BACK) || hasKeyBit(fd, KEY_HOMEPAGE)
+                     || hasKeyBit(fd, KEY_APPSELECT) || hasKeyBit(fd, KEY_BRIGHTNESSDOWN));
+        /* 排除内置/虚拟/非键盘设备，只抓外接键盘 */
+        const char* skip[] = {"PadKeyMap", "qwerty", "gpio-keys", "uinput", "snd-card",
+                              "haptics", "goodix", "Button Jack", "Headset Jack"};
+        int bad = 0;
+        for (unsigned si = 0; si < sizeof(skip) / sizeof(skip[0]); si++)
+            if (strstr(name, skip[si])) { bad = 1; break; }
+        int ok = (fullKb || fnRow) && !bad;
+        close(fd);
+        if (ok) {
+            snprintf(paths[n], 64, "%s", path);
+            out("E 发现键盘 #%d: %s (%s) keys=%d full=%d fn=%d", n + 1, path, name, keyCount, fullKb, fnRow);
+            n++;
+        }
+    }
+    return n;
+}
+
+static void doGrab(const char* path) {
+    for (int attempt = 0; attempt < 5; attempt++) {
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) { out("E open %s 失败: %s", path, strerror(errno)); return; }
+        if (ioctl(fd, EVIOCGRAB, 1) >= 0) {
+            if (kfdn < MAXKB) kfds[kfdn++] = fd;
+            if (kfd < 0) kfd = fd;   /* 兼容旧字段 */
+            out("E 已独占 %s", path);
+            return;
+        }
+        int e = errno;
+        close(fd);
+        if (e == EBUSY && attempt < 4) {
+            out("E %s 被占用，重试 %d/4 …（可能是上一个实例还没退出）", path, attempt + 1);
+            usleep(400000);
+            continue;
+        }
+        out("E EVIOCGRAB %s 失败: %s", path, strerror(e));
+        return;
+    }
+}
+
+int main(void) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    if (!setupUinput()) return 1;
+    out("R");
+
+    char line[4096];
+    while (fgets(line, sizeof(line), stdin)) {
+        size_t L = strlen(line);
+        while (L && (line[L-1] == '\n' || line[L-1] == '\r')) line[--L] = 0;
+        if (L == 0) continue;
+        switch (line[0]) {
+            case 'G': {
+                doGrab(line + 2);
+                pthread_t th; pthread_create(&th, NULL, reader, NULL); pthread_detach(th);
+                break;
+            }
+            case 'D': {
+                for (int i = 0; i < 20; i++) {
+                    char pth[64];
+                    snprintf(pth, sizeof(pth), "/dev/input/event%d", i);
+                    int fd = open(pth, O_RDONLY);
+                    if (fd < 0) { out("D %s open失败:%s", pth, strerror(errno)); continue; }
+                    char nm[128]; memset(nm, 0, sizeof(nm));
+                    int rn = ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm);
+                    unsigned long bits[(KEY_MAX / 8) + 2]; memset(bits, 0, sizeof(bits));
+                    int rb = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits);
+                    out("D %s name='%s'(rn=%d) gbit=%d CTRL=%d A=%d SPACE=%d",
+                        pth, nm, rn, rb, hasKeyBit(fd, KEY_LEFTCTRL), hasKeyBit(fd, KEY_A), hasKeyBit(fd, KEY_SPACE));
+                    close(fd);
+                }
+                break;
+            }
+            case 'A': {
+                char paths[MAXKB][64];
+                int n = findAllKeyboards(paths, MAXKB);
+                for (int i = 0; i < n; i++) doGrab(paths[i]);
+                if (n > 0) { out("E 共独占 %d 个键盘（实际成功 %d 个）", n, kfdn);
+                if (kfdn == 0) out("E 严重错误：一个键盘都没抓到！按键无法拦截"); pthread_t th; pthread_create(&th, NULL, reader, NULL); pthread_detach(th); }
+                else out("E 未找到物理键盘设备");
+                break;
+            }
+            case 'M': parseMaps(line + 2); break;
+            case 'C': mapn = 0; out("E 映射表已清空"); break;
+            case 'B': {   /* XA：吞掉所有键 */
+                swallowAll = atoi(line + 2);
+                out("E 全键直投模式 = %d", swallowAll);
+                break;
+            }
+            case 'I': {
+                int ic = 0, iv = 0;
+                char* ip = strchr(line + 2, ' ');
+                if (ip) { *ip = 0; ic = atoi(line + 2); iv = atoi(ip + 1); }
+                if (ic > 0 && ufd >= 0) {
+                    struct input_event e2;
+                    memset(&e2, 0, sizeof(e2));
+                    e2.type = EV_KEY; e2.code = (unsigned short) ic; e2.value = iv;
+                    write(ufd, &e2, sizeof(e2));
+                    memset(&e2, 0, sizeof(e2));
+                    e2.type = EV_SYN; e2.code = SYN_REPORT; e2.value = 0;
+                    write(ufd, &e2, sizeof(e2));
+                }
+                break;
+            }
+            case 'Z': {
+                int tc = 0, sc = 0;
+                char* sp = strchr(line + 2, ' ');
+                if (sp) { *sp = 0; tc = atoi(line + 2); sc = (int) strtol(sp + 1, NULL, 16); }
+                if (tc > 0) {
+                    out("E 测试扫描码 evdev=%d scan=0x%x", tc, sc);
+                    lastScan = sc; handleKey(tc, 1);
+                    lastScan = sc; handleKey(tc, 0);
+                }
+                break;
+            }
+            case 'K': {   /* 常驻吞键：方向键等由 App 走 Shizuku 注入 */
+                swln = 0;
+                char* s4 = NULL;
+                for (char* t = strtok_r(line + 2, ",", &s4); t && swln < 64; t = strtok_r(NULL, ",", &s4))
+                    swl[swln++] = atoi(t);
+                out("E 常驻吞键已设置：%d 个", swln);
+                break;
+            }
+            case 'S': {   /* 按 MSC_SCAN 吞键（hex） */
+                swsn = 0;
+                char* s3 = NULL;
+                for (char* t = strtok_r(line + 2, ",", &s3); t && swsn < 32; t = strtok_r(NULL, ",", &s3))
+                    sws[swsn++] = (int) strtol(t, NULL, 16);
+                out("E 扫描码吞键已设置：%d 个", swsn);
+                break;
+            }
+            case 'X': {
+                swln = 0;
+                char* s2 = NULL;
+                for (char* t = strtok_r(line + 2, ",", &s2); t && swln < 64; t = strtok_r(NULL, ",", &s2))
+                    swl[swln++] = atoi(t);
+                out("E IME 桥接键已设置：%d 个", swln);
+                break;
+            }
+            case 'T': {
+                int tc = atoi(line + 2);
+                if (tc > 0) { emitKey(tc, 1); emitKey(tc, 0); out("E 测试注入 evdev %d", tc); }
+                break;
+            }
+            case 'P': {
+                int tc = atoi(line + 2);
+                if (tc > 0) { out("E 测试按下 evdev %d（走完整链路）", tc); handleKey(tc, 1); }
+                break;
+            }
+            case 'L': {
+                int tc = atoi(line + 2);
+                if (tc > 0) { out("E 测试抬起 evdev %d（走完整链路）", tc); handleKey(tc, 0); }
+                break;
+            }
+            case 'U': for (int i = 0; i < kfdn; i++) { ioctl(kfds[i], EVIOCGRAB, 0); close(kfds[i]); } kfdn = 0; kfd = -1; out("E 已释放全部独占"); break;
+            case 'Q': running = 0; goto done;
+            default: break;
+        }
+    }
+done:
+    running = 0;
+    releaseActive();
+    for (int i = 0; i < kfdn; i++) { ioctl(kfds[i], EVIOCGRAB, 0); close(kfds[i]); }
+    if (ufd >= 0) { ioctl(ufd, UI_DEV_DESTROY); close(ufd); }
+    return 0;
+}

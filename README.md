@@ -1,0 +1,388 @@
+# PadKeyMap —— 磁吸键盘修饰键重映射
+
+把联想磁吸键盘的**语言切换键**映射成 **Win / ⌘**，且**不 root**。
+
+> 目标场景：UU远程 / 网页键盘检测 / 任何前台 App，按下语言切换键 = 按下 Win 键。
+
+---
+
+## 一、快速开始
+
+```bash
+cd /root/padkeymap
+
+bash setup.sh          # 完整部署：装 APK + 拉起引擎 + 自检
+bash setup.sh check    # 只自检，不改动任何东西
+bash setup.sh fix      # 只修复掉线的部分
+```
+
+**所有 adb 命令必须在平板所连接的机器上执行**（本项目里是 Linux 服务器），不是被控端 Mac。
+
+自检全绿时应该看到：
+
+```
+════════ PadKeyMap 健康检查 ════════
+  ✓ Shizuku server 运行中
+  ✓ padkeymapd 引擎运行中
+  ✓ 键盘已独占（主键盘 + 功能键行）
+  ✓ 虚拟键盘无 DPAD（外部 App 才能收到按键）
+  ✓ 输入法 = PadKeyMapIme（IME 桥接前提）
+  ✓ 本 App 无障碍服务已启用
+  ✓ UU远程「键盘外设」无障碍服务已启用
+  全部正常（7 项）—— 语言切换键 → Win 可用
+```
+
+---
+
+## 二、为什么这么复杂 —— 平台限制
+
+Android 的 `PhoneWindowManager.interceptKeyBeforeDispatching()` 会**吞掉 `KEYCODE_META_LEFT/RIGHT`**。
+实测证据：
+
+```
+注入 Meta (evdev 125，不吞) → 页面收到: LAST_KEY=(空)  KEY_CODE=-     ← 被系统吃了
+注入 A    (evdev 30)        → 页面收到: LAST_KEY=a     KEY_CODE=65    ✓
+```
+
+所以**任何第三方 App 都收不到 Meta 键**。只有两条路能绕过：
+
+| 通道 | 原理 | 前提 |
+|---|---|---|
+| **WebView 直投** | 直接调 `WebView.dispatchKeyEvent()`，不经过系统输入栈 | 必须是我们自己的 WebView |
+| **IME 桥接** | `InputConnection.sendKeyEvent()` 绕过 InputDispatcher | 前台必须有可编辑焦点 |
+| **无障碍层** | 无障碍在系统吞键**之前**拿事件 | App 需用无障碍抓键（如 UU远程） |
+
+第三条是**给 UU远程 这类远控 App 用的关键**：它们自带无障碍服务抓键，所以能收到我们经 uinput 注入的 Meta。
+
+---
+
+## 三、整体架构
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  联想磁吸键盘（三个独立输入节点）                              │
+│    event4  主键盘      （146 个键）                          │
+│    event5  功能键行    （11 个键，语言切换键在这里）★         │
+│    event6  触摸板      （正确跳过）                          │
+└──────────────────────┬──────────────────────────────────────┘
+                       │  EVIOCGRAB 独占（系统 InputReader 收不到）
+                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│  padkeymapd（shell 身份运行，evdev 层做映射与分流）           │
+└──────────────────────┬──────────────────────────────────────┘
+                       │  按目标分流
+        ┌──────────────┼──────────────┬────────────────────┐
+        ▼              ▼              ▼                    ▼
+   普通键          方向键 ×4      语言切换键            其他
+        │              │              │
+        │              │              ├─ ① 内置浏览器前台 → WebView 直投 → Win
+        │              │              ├─ ② 有可编辑焦点   → IME 桥接   → Win
+        │              │              └─ ③ 其他（UU远程）→ uinput 注入 Meta
+        │              │                                   （无障碍层可见）★
+        │              │
+        │              └─ 内置浏览器：WebView 直投
+        │                 其他 App  ：Shizuku `input keyevent`
+        │
+        └─ 内置浏览器：WebView 直投
+           其他 App  ：uinput 虚拟键盘（已去掉 DPAD）
+```
+
+---
+
+## 四、关键设计点（都是踩坑换来的）
+
+### 1. 语言切换键靠 **MSC_SCAN** 匹配，不是 evdev 码
+
+```
+键事件 evdev=240  scancode=0xc0390  android=-1
+        ↑                  ↑
+   KEY_UNKNOWN      真正的身份在这里
+```
+
+keylayout 里是 `key usage 0x0c0390 LANGUAGE_SWITCH` —— HID 消费页 usage 匹配。
+所以引擎支持按 `MSC_SCAN` 吞键（daemon 命令 `S`）。
+
+### 2. 磁吸键盘有 **三个**输入节点，必须都抓
+
+只抓主键盘 → 语言切换键在 `event5` 上，永远收不到。
+
+抓取规则：`完整字母键盘` **或** `功能键行节点（≥8 个 KEY 且含 BACK/HOMEPAGE 等）`，并排除内置设备（`qwerty` / `gpio-keys` / `uinput` …）。
+
+### 3. 虚拟键盘**不能**声明四个方向键
+
+四个方向键齐全 → Android 加上 `AINPUT_SOURCE_DPAD` → **Chrome / UU远程 会拒收整个设备的事件**。
+
+```
+声明 上+下         → Sources 0x101（纯键盘）→ 正常接收 ✓
+声明 上+下+左+右   → Sources 0x301（带 DPAD）→ 全部拒收 ✗
+```
+
+方向键改走 WebView 直投 / Shizuku 注入，虚拟键盘不需要它们。
+
+### 4. 兜底注入必须**直写 uinput**，否则死循环
+
+```
+兜底注入 Meta → 引擎又读到 → 命中映射规则 → 再兜底 → 无限循环
+```
+
+daemon 新增 `I <evdev> <0|1>` 命令：直写 uinput，绕过映射逻辑。
+
+### 5. 系统会周期性重置**输入法**和**无障碍服务**
+
+App 内置看门狗（每 8 秒）自动重放配置（`UinputInjector.autoConfigure()`）。
+
+---
+
+## 五、daemon 命令参考
+
+| 命令 | 作用 |
+|---|---|
+| `A` | 自动发现并独占所有外接键盘 |
+| `G` | 报告独占状态 |
+| `M <规则>` | 下发映射表 |
+| `X <evdev,…>` | 按 evdev 码吞键（交给 App 桥接/直投） |
+| `S <hex,…>` | 按 MSC_SCAN 吞键（语言切换键用这个） |
+| `K <evdev,…>` | 常驻吞键（方向键） |
+| `B <0\|1>` | 全键吞模式（WebView 前台时开） |
+| `I <evdev> <0\|1>` | **直写 uinput**（绕过映射，兜底注入用） |
+| `P <evdev>` / `L <evdev>` | 测试：按下 / 抬起（走完整链路） |
+| `Z <evdev> <hexscan>` | 测试：带扫描码按一下 |
+| `D` | 打印发现的设备 |
+| `U` / `C` / `Q` | 取消独占 / 查看 / 退出 |
+
+---
+
+## 六、当前映射表
+
+| 源键 | 目标 | 匹配方式 |
+|---|---|---|
+| **语言切换键** | **Win / ⌘ (Meta)** | MSC_SCAN `0x0c0390` |
+| Meta 左 / 右（外接键盘） | Win / ⌘ (Meta) | evdev 125 / 126 |
+| **Ctrl 左 / 右** | 不映射，原样透传 | — |
+| Alt / Shift / 字母数字 / 符号 | 不映射，原样透传 | — |
+| 方向键 ×4 | 原样（走直投/注入） | — |
+
+---
+
+## 七、验证方法
+
+### 站点级（内置浏览器）
+
+```bash
+adb shell 'am start -a android.intent.action.VIEW -d "pkweb://open?url=https%3A%2F%2Fwww.keyboardtest.cn%2F"'
+# 按语言切换键 → 站点虚拟键盘上的 Win 键点亮
+```
+
+### 页面 JS 探针（最权威）
+
+```bash
+adb shell 'am broadcast -a com.dsh.padkeymap.WV_PROBE -f 0x01000000'   # 装探针
+adb shell 'am broadcast -a com.dsh.padkeymap.WV_READ  -f 0x01000000'   # 读结果
+adb logcat -d -s PadKeyMap | grep "probe read"
+```
+
+期望输出：
+```
+keydown key=Meta code=MetaLeft keyCode=91 ...
+```
+
+### 引擎日志（看真机按键）
+
+```bash
+adb logcat -s PadKeyMap:I | grep -E "键事件|注入回读"
+```
+
+```
+键事件 evdev=240 value=1 scancode=0xc0390 android=-1
+↩ 注入回读: Win/⌘ 左 (Meta)  (Android keycode=117)     ← 无障碍层确认收到
+```
+
+---
+
+## 八、UU远程 专项说明
+
+**UU远程 的 Win 键能生效，靠的是它自带的「UU远程键盘外设」无障碍服务。**
+
+链路：
+```
+语言切换键 → 引擎捕获 → 映射成 Meta → uinput 注入
+                                          ↓
+                          无障碍层（系统吞键之前）→ UU远程「键盘外设」→ Mac 收到 ⌘
+```
+
+**必须保证**：`com.netease.uuremote/com.remote.provider.service.UURemoteAccessibilityService` 在启用列表里。
+
+```bash
+adb shell settings get secure enabled_accessibility_services
+```
+
+如果缺失：
+```bash
+adb shell settings put secure enabled_accessibility_services "com.lenovo.penservice/.service.ViewEventService:com.lenovo.styluspen/.services.EventService:com.dsh.padkeymap/com.dsh.padkeymap.RemapService:com.netease.uuremote/com.remote.provider.service.UURemoteAccessibilityService"
+adb shell settings put secure accessibility_enabled 1
+```
+
+或直接 `bash setup.sh fix`。
+
+---
+
+## 八点五、Meta 通道切换（排查用）
+
+语言切换键 → Meta 有两条通道，可强制指定，用来 A/B 定位问题：
+
+```bash
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_CHANNEL --ei ch 0 -f 0x01000000'   # 自动（IME 可用就 IME，否则 uinput）
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_CHANNEL --ei ch 1 -f 0x01000000'   # 只用 IME 桥接
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_CHANNEL --ei ch 2 -f 0x01000000'   # 只用 uinput 注入
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_CHANNEL --ei ch 3 -f 0x01000000'   # 两条都发（默认）
+```
+
+| 通道 | 原理 | 谁收得到 |
+|---|---|---|
+| IME 桥接 | `InputConnection.sendKeyEvent()`，绕过 InputDispatcher | 有输入框的 App；远控 App 的窗口 |
+| uinput 注入 | 直接写虚拟键盘，经过系统输入管道 | **无障碍层**（系统吞键之前）→ 用无障碍抓键的 App |
+
+**验证当前通道：**
+```bash
+adb logcat -c; adb shell 'am broadcast -a com.dsh.padkeymap.DAEMON_CMD --es cmd "Z 240 c0390" -f 0x01000000'
+sleep 3; adb logcat -d -s PadKeyMap | grep -E "IME 桥接发送|uinput 注入|注入回读"
+```
+
+期望输出：
+```
+IME 桥接发送 evdev=240 down=true ok=true
+uinput 注入 evdev=240 down=true
+↩ 注入回读: Win/⌘ 左 (Meta)  (Android keycode=117)     ← 无障碍层确认收到
+```
+
+---
+
+## 八点六、UU远程 按键转发的完整条件链（反编译得出）
+
+UU远程 转发按键必须**同时**满足 4 个条件，缺一个就静默丢弃：
+
+| # | 位置 | 条件 | 说明 |
+|---|---|---|---|
+| 1 | `UURemoteAccessibilityService.onKeyEvent` | `g.f8384b == true` | 由 `ActivityLifecycleCallbacks` 维护：UU远程 有 Activity 在前台才为 true |
+| 2 | `M5.e.d(KeyEvent)` | `(flags & 64) == 0` | 不能是 `FLAG_VIRTUAL_HARD_KEY` |
+| | | `isFromSource(257)` | 必须是 `SOURCE_KEYBOARD` |
+| | | `getDevice() != null` | 必须有真实 InputDevice |
+| | | `getKeyboardType() == 2` 或 `f.D(dev)` | 必须是字母键盘（或声明了 A/右Shift/空格/回车） |
+| 3 | `GVDeviceInputView.keyEventFromAccessibility` | `isShown() && hasFocus() && hasWindowFocus()` | 远控画面那个 View 必须有焦点（点一下画面） |
+| 4 | `M5.e.a()` | `k0().getValue() == false` | **不能是「观看模式」** —— 观看模式下直接 `f7.remove(keyCode)` 丢弃 |
+
+**验证第 2 条（App 会打印）：**
+```bash
+adb logcat -c; adb shell 'am broadcast -a com.dsh.padkeymap.DAEMON_CMD --es cmd "Z 240 c0390" -f 0x01000000'
+sleep 3; adb logcat -d -s PadKeyMap | grep "UU远程准入"
+```
+期望：
+```
+↩ 注入回读: Win/⌘ 左 (Meta)  keycode=117  flags=0x8  src=0x101
+   dev=PadKeyMap Virtual Keyboard type=2 ext=true src=0x101
+   → UU远程准入: 通过 ✓
+```
+
+**如果第 2 条通过但电脑上没反应，依次检查：**
+1. UU远程 远控画面**点一下**（给 `GVDeviceInputView` 焦点）
+2. UU远程 是否处于**「观看模式」** → 切到**「控制模式」**
+
+---
+
+## 八点七、实测记录：UU远程 → 电脑 → 网页键盘检测
+
+**测试环境**：平板 → UU远程 → 远控 Windows（DESKTOP-LPLESK1）→ Chrome 打开 keyboardtest.cn
+
+**全程 adb 操作，结论：语言切换键被网页键盘检测识别为 Win 键 ✓**
+
+| # | 测试项 | 结果 |
+|---|---|---|
+| 1 | 语言切换键 → Windows **开始菜单弹出** | ✓ 截图确认 |
+| 2 | **Win+R** → 运行对话框弹出 | ✓ 截图确认 |
+| 3 | 输入 `www.keyboardtest.cn` | ✓ 一字不差 |
+| 4 | 网页计数器 **0/104 → 1/104**（重载后只按语言键） | ✓ |
+| 5 | 重复按语言键 → 计数**仍是** 1/104（同一键） | ✓ |
+| 6 | 对照：A → 2/104，S → 3/104 | ✓ 不同键各自计数 |
+
+**关键操作要点（远控端）**：
+- 用 **`屏幕触控`** 模式（不是 `鼠标指针`），否则 `adb input tap` 的点击传不到远控电脑
+- UU远程 面板位置：右上角 ☰ 按钮（平板坐标约 2530,70）
+- 被控端版本过低的机器会降级输入，建议先更新被控端
+
+**辅助脚本**（把按键序列发到远控端）：
+```bash
+key() {  # 发送一个 evdev 键（按下+抬起）
+  adb shell "am broadcast -a com.dsh.padkeymap.DAEMON_CMD --es cmd \"T $1\" -f 0x01000000"
+  sleep 0.2
+}
+# 例：输入 www.keyboardtest.cn
+for ev in 17 17 17 52 37 18 21 48 24 30 19 32 20 18 31 20 52 46 49; do key $ev; done
+```
+
+---
+
+## 九、常见故障排查
+
+| 症状 | 原因 | 处理 |
+|---|---|---|
+| 语言切换键完全没反应 | 引擎没跑 / 键盘没独占 | `bash setup.sh check` |
+| 语言切换键变成**右 Alt** | 输入法被切回 LatinIME，且不在内置浏览器里 | `bash setup.sh fix` |
+| **外部浏览器**收不到按键 | 虚拟键盘带了 DPAD | 重装 APK |
+| 内置浏览器方向键失效 | 没走 WebView 直投 | 重装 APK |
+| **UU远程**收不到 Win | 「键盘外设」无障碍服务没启用 | `bash setup.sh fix` ★ |
+| 重启平板后全失效 | Shizuku 没自启 | `bash setup.sh fix` |
+| 按键日志刷屏（同一毫秒多次） | 兜底死循环 | 重装 APK（含 `I` 命令） |
+
+---
+
+## 十、文件清单
+
+| 文件 | 作用 |
+|---|---|
+| `setup.sh` | **一键部署 / 自检 / 修复** |
+| `PadKeyMap.apk` | 成品 APK（可直接安装） |
+| `build.sh` | 编译脚本（aapt2 + javac + d8 + zipalign + apksigner，无需 Gradle） |
+| `app/jni/padkeymapd.c` | evdev 引擎（C，静态链接 aarch64） |
+| `app/assets/padkeymapd` | 编译好的引擎二进制 |
+| `app/src/…/WebViewActivity.java` | **内置浏览器**：WebView 直投 + JS 探针调试桥 |
+| `app/src/…/UinputInjector.java` | 引擎客户端 + 通道分流 + 自动配置 |
+| `app/src/…/Presets.java` | 内置方案（语言切换键 → Win） |
+| `app/src/…/EvdevMap.java` | Android ↔ evdev 双向转换 |
+| `app/src/…/PadKeyMapIme.java` | 桥接输入法 |
+| `app/src/…/RemapService.java` | 无障碍服务（监视 + 注入回读） |
+| `app/src/…/MainActivity.java` | 主界面（监视 / 捕捉 / 方案切换 / 看门狗） |
+
+---
+
+## 十一、测试用广播
+
+全部需要 `-f 0x01000000`（绕过后台执行限制）。
+
+```bash
+# 切换方案（0=macOS 1=Windows）
+adb shell 'am broadcast -a com.dsh.padkeymap.SET_MODE --ei mode 0 -f 0x01000000'
+
+# 模拟真机按键（走完整链路）
+adb shell 'am broadcast -a com.dsh.padkeymap.DAEMON_CMD --es cmd "P 29" -f 0x01000000'   # 按下 Ctrl
+adb shell 'am broadcast -a com.dsh.padkeymap.DAEMON_CMD --es cmd "L 29" -f 0x01000000'   # 抬起
+adb shell 'am broadcast -a com.dsh.padkeymap.DAEMON_CMD --es cmd "Z 240 c0390" -f 0x01000000'  # 语言切换键
+
+# 打开内置浏览器
+adb shell 'am start -a android.intent.action.VIEW -d "pkweb://open?url=https%3A%2F%2Fwww.keyboardtest.cn%2F"'
+
+# JS 探针
+adb shell 'am broadcast -a com.dsh.padkeymap.WV_PROBE -f 0x01000000'
+adb shell 'am broadcast -a com.dsh.padkeymap.WV_READ  -f 0x01000000'
+adb shell 'am broadcast -a com.dsh.padkeymap.WV_EVAL --es js "document.title" -f 0x01000000'
+```
+
+---
+
+## 十二、设备与环境
+
+| 项 | 值 |
+|---|---|
+| 平板 | Lenovo TB-J716F（小新 Pad Pro 2021），Android 13，SN `HA1HZNC3` |
+| 键盘 | Lenovo Keyboard Pack for Tab P11 Pro，VID `0x17ef` PID `0x610b` |
+| 提权 | Shizuku 13.6.0（shell uid 2000），**非 root** |
+| 屏幕 | 1600×2560 @320dpi |
