@@ -432,8 +432,10 @@ int main(void) {
                 break;
             }
             case 'T': {
+                /* 走 handleKey —— 与真机按键完全同一条链路（含吞键/映射判断）。
+                   之前这里直接 emitKey，绕过了吞键逻辑，诊断结论会失真。 */
                 int tc = atoi(line + 2);
-                if (tc > 0) { emitKey(tc, 1); emitKey(tc, 0); out("E 测试注入 evdev %d", tc); }
+                if (tc > 0) { out("E 测试注入 evdev %d（走完整链路）", tc); handleKey(tc, 1); handleKey(tc, 0); }
                 break;
             }
             case 'P': {
