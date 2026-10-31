@@ -404,6 +404,28 @@ adb shell 'am broadcast -a com.dsh.padkeymap.SET_WINKEY --ei right 0 -f 0x010000
 | **UU远程**收不到 Win | 「键盘外设」无障碍服务没启用 | `bash setup.sh fix` ★ |
 | 重启平板后全失效 | Shizuku 没自启 | `bash setup.sh fix` |
 | 按键日志刷屏（同一毫秒多次） | 兜底死循环 | 重装 APK（含 `I` 命令） |
+| 旋转后布局没换 | 系统没重建 Activity | 已在 `onConfigurationChanged` 自己重挂界面，不会出现 |
+| 改完代码行为没变 | `build.sh` 的 javac 失败被吞掉，打的是旧 classes | 已修：javac 退出码现在是构建的硬门槛 |
+
+### 构建的一个坑（已修）
+
+`build.sh` 原来的写法是：
+
+```bash
+javac ... 2>&1 | grep -v "^Note:" || true
+if [ ! -d "$OUT/classes/com" ]; then echo "javac 失败"; exit 1; fi
+```
+
+`|| true` 把 javac 的退出码吃掉了，而 `classes/com` 目录在**部分编译**时也会被建出来 ——
+于是编译失败被当成成功，继续拿残缺的 classes 打出 APK。
+表现就是「改了半天代码，装上去毫无变化」，很难往构建上想。
+
+现在直接接住 javac 的退出码：
+
+```bash
+set +e; javac ... ; JC=${PIPESTATUS[0]}; set -e
+if [ "$JC" -ne 0 ]; then echo "✗ javac 失败（退出码 $JC），已中止构建"; exit 1; fi
+```
 
 ---
 
@@ -422,11 +444,85 @@ adb shell 'am broadcast -a com.dsh.padkeymap.SET_WINKEY --ei right 0 -f 0x010000
 | `app/src/…/EvdevMap.java` | Android ↔ evdev 双向转换 |
 | `app/src/…/PadKeyMapIme.java` | 桥接输入法 |
 | `app/src/…/RemapService.java` | 无障碍服务（监视 + 注入回读） |
-| `app/src/…/MainActivity.java` | 主界面（监视 / 捕捉 / 方案切换 / 看门狗） |
+| `app/src/…/MainActivity.java` | 主界面（只负责填数据 + 接交互，界面结构全在 XML） |
+| `app/src/…/ui/Ui.java` | 界面小零件工厂（键帽 / 分隔 / 动画） |
+| `app/src/…/ui/KeyPicker.java` | 可搜索的按键选择器（替代 Spinner） |
+| `app/res/values/styles.xml` | 样式系统（AppTheme / T.* / Card / Btn.*） |
+| `app/res/values{,-night}/colors.xml` | 设计令牌，深浅两套 |
+| `app/res/layout/` | 卡片 include + **横屏双列** `activity_main.xml` |
+| `app/res/layout-port/` | **竖屏单列** `activity_main.xml` |
+| `tools/check_layouts.py` | **布局/样式静态校验**（构建时自动跑，见第十三章） |
 
 ---
 
-## 十一、测试用广播
+## 十一、界面设计
+
+### 布局：横屏双列，竖屏单列
+
+这块平板是 1280×800dp 的横屏。单列布局会把内容拉成一条又长又窄的带子，
+右边半屏全浪费 —— 所以横屏拆成两列，各带独立滚动：
+
+| 列 | 内容 | 为什么 |
+|---|---|---|
+| 左（42%） | 运行状态 · 适配方案 | **配置**：低频、看完就走 |
+| 右（58%） | 实时按键 · 映射规则 · 添加映射 · 高级 | **运行**：高频、要盯着看 |
+
+竖屏（`layout-port/`）摊平成单列，顺序不变。
+
+六张卡片全部走 `<include>`（`inc_*.xml`），横竖屏共用一套，改一处两边都变。
+
+### 视觉语言：键帽
+
+映射关系一律用**键帽**表达，用户能直接和键盘上的实体键对上：
+
+```
+[Ctrl 左]  →  [Win/⌘ 左 (Meta)]
+ 灰键帽          主色键帽
+```
+
+方案卡片底部还有一排小对照表：`[Ctrl]→[Ctrl]  [Win]→[⌘]  [Alt]→[⌥]`，
+光看名字不知道选哪个方案，把「物理键 → 产出键」摆出来，选择成本降到零。
+
+### 交互上的几个决定
+
+| 设计 | 理由 |
+|---|---|
+| **状态行整行可点** | 右侧写「当前状态」，点一下直接去修（开设置 / 授权 / 重启 / 重新独占），不用去别处找按钮 |
+| **全绿时藏掉「一键修复」** | 没东西可修就别摆个按钮占地方 |
+| **覆盖自定义规则前先问一句** | 套用预设会丢规则，不可逆 |
+| **删除规则可撤销** | 顶部出撤销条，6 秒内能救回来 |
+| **捕捉是个有状态的过程** | 按钮变警示色「监听中…」，卡片里实时冒出抓到的键帽，而不是弹个 Toast 就没了 |
+| **同一源键再添加 = 覆盖** | 列表里不会出现两条同样的源键 |
+| **按键选择器可搜索** | 90 多个键名塞进 Spinner 是灾难；输 `ctrl` / `win` / `语言` / `117` 都能命中 |
+| **日志增量渲染** | 靠 `KeyLog.Entry.seq` 只追加新行，不整块重建；往上翻看历史时不会被拽回底部 |
+| **自绘胶囊开关** | 平台 `Switch` 的 track 带固有透明度，tint 上去发白，和品牌蓝对不上 |
+
+### 深浅色
+
+`AppTheme` 继承 `Theme.DeviceDefault.DayNight`，配色全在
+`values/colors.xml` 与 `values-night/colors.xml` 两套令牌里，键名一一对应。
+
+---
+
+## 十二、布局/样式静态校验
+
+```bash
+python3 tools/check_layouts.py        # 构建时自动跑，有问题直接中止
+```
+
+拦三类坑，都是 **aapt2 编译期完全不管、只有运行时才炸或静默失效**的：
+
+| 坑 | 后果 | 例子 |
+|---|---|---|
+| View 缺 `layout_width`/`layout_height` | inflate 时抛 `InflateException`，报的行号还常指向父元素 | `<TextView style="@style/T.Display">` 而 `T` 没提供布局参数 |
+| 点号样式意外继承**交互属性** | 纯展示的子控件把点击吞掉，表现为「点了没反应」且**零报错** | `Field.Value` 隐式继承 `Field` 的 `clickable="true"` |
+| 同一 id 在不同布局里**控件类型不同** | 旋转/换布局时按 id 恢复视图状态，抛 `ClassCastException` 直接崩 | `contentRoot` 横屏是 `LinearLayout`、竖屏是 `ScrollView` |
+
+三类坑在开发过程中**都真实踩到过**，所以做成了构建前置检查。
+
+---
+
+## 十三、测试用广播
 
 全部需要 `-f 0x01000000`（绕过后台执行限制）。
 
@@ -450,7 +546,7 @@ adb shell 'am broadcast -a com.dsh.padkeymap.WV_EVAL --es js "document.title" -f
 
 ---
 
-## 十二、设备与环境
+## 十四、设备与环境
 
 | 项 | 值 |
 |---|---|
