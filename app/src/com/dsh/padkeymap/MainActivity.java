@@ -28,6 +28,21 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * 主界面 —— 状态显示、按键监视、按键捕捉、预设切换。
+ *
+ * <p>界面分五块：
+ * <ol>
+ *   <li>状态与开关 —— Shizuku / 无障碍 / 引擎 / 输入法 四项自检 + 三个开关按钮</li>
+ *   <li>方案选择 —— macOS / Windows / 自定义</li>
+ *   <li>实时按键监视 —— 引擎上报的每个按键（含「注入回读」验证行）</li>
+ *   <li>映射规则列表 —— 当前生效的规则，可删除</li>
+ *   <li>捕捉与手动添加 —— 抓源键/目标键，或从下拉框手选</li>
+ * </ol>
+ *
+ * <p>这里还跑一个看门狗（每 8 秒），因为系统会周期性重置输入法和无障碍服务列表；
+ * 常驻前台服务 {@link KeepAliveService} 里也有一份，两边互为保险。
+ */
 public class MainActivity extends Activity implements UinputInjector.Listener {
 
     private LinearLayout root, listBox, monitorBox;
@@ -412,8 +427,13 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         return super.dispatchKeyEvent(event);
     }
 
-    @Override protected void onResume() { super.onResume(); refreshStatus(); rebuildList(); ui.postDelayed(this::refreshStatus, 1500); }
-    @Override protected void onPause() { super.onPause(); }
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshStatus();
+        rebuildList();
+        ui.postDelayed(this::refreshStatus, 1500);
+    }
 
     // ---------- UinputInjector.Listener ----------
     @Override

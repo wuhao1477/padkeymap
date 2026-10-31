@@ -5,6 +5,16 @@ import android.content.SharedPreferences;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * 映射表的持久化。
+ *
+ * <p>存在 {@code SharedPreferences} 里，序列化格式为分号分隔的 {@link Mapping#serialize()}：
+ * <pre>f1,f2|t1,t2|consume|scan;f1|t1|0|0;...</pre>
+ *
+ * <p><b>{@link #SCHEMA} 的作用</b>：预设的语义改过好几次（最早是 Ctrl→Meta，
+ * 后来只留语言切换键），旧数据留在机器上会导致"规则看着有、实际不生效"。
+ * 版本号一变就整体重刷预设，用户不用手动清数据。
+ */
 public class Prefs {
     private static final String FILE = "padkeymap";
     private static final String K_ENABLED = "enabled";
