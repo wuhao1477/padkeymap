@@ -16,6 +16,7 @@
  *   I <evdev> <0|1>          直写 uinput（绕过映射，供 App 兜底注入用，防止死循环）
  *   P <evdev>                测试按下
  *   L <evdev>                测试抬起
+ *   R <delayMs> <periodMs>   设置长按连发参数（默认 400 45；0 0 关闭）
  *   Q                        退出
  * stdout 事件：
  *   R                        就绪
@@ -34,6 +35,7 @@
 #include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
+#include <time.h>
 
 #define MAXK 8
 #define MAXMAP 128
@@ -62,6 +64,52 @@ static int sws[32]; static int swsn = 0;             /* 按 MSC_SCAN 吞的键 *
 static int actFrom[MAXK]; static int actFromn = 0;
 static int actActive = 0;
 static int readerStarted = 0;                        /* 防止重复创建并发 reader 线程 */
+
+/* 长按自动连发状态机：
+   Android 13 KeyboardInputMapper 会直接丢弃内核 EV_KEY value==2，且开启
+   FLAG_REQUEST_FILTER_KEY_EVENTS 的无障碍过滤层（如 UU远程 / RemapService）会截断
+   InputDispatcher 的软件连发。因此在 padkeymapd 侧用「瞬抬再瞬按」精准驱动连发。 */
+static pthread_mutex_t stateLock = PTHREAD_MUTEX_INITIALIZER;
+static int repSrc = 0;         /* 触发连发的物理源键（用于松手精准取消） */
+static int repOut = 0;         /* 实际向 uinput 连发的目标键（排除修饰键） */
+static long long repNextMs = 0;
+static int repDelayMs = 400;   /* 首次触发延迟（ms），<=0 关闭 */
+static int repPeriodMs = 45;   /* 连发间隔（ms，约 22 次/秒） */
+
+static long long nowMs(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+static int isRepeatable(int code) {
+    if (code <= 0) return 0;
+    switch (code) {
+        case KEY_LEFTCTRL:   case KEY_RIGHTCTRL:
+        case KEY_LEFTSHIFT:  case KEY_RIGHTSHIFT:
+        case KEY_LEFTALT:    case KEY_RIGHTALT:
+        case KEY_LEFTMETA:   case KEY_RIGHTMETA:
+        case KEY_CAPSLOCK:   case KEY_NUMLOCK:    case KEY_SCROLLLOCK:
+        case KEY_POWER:      case KEY_SLEEP:
+        case KEY_SYSRQ:      case KEY_PAUSE:
+            return 0;
+        default:
+            return 1;
+    }
+}
+
+static void startRepeat(int src, int dst) {
+    if (repDelayMs <= 0 || repPeriodMs <= 0 || !isRepeatable(dst)) return;
+    repSrc = src;
+    repOut = dst;
+    repNextMs = nowMs() + repDelayMs;
+}
+
+static void stopRepeat(void) {
+    repSrc = 0;
+    repOut = 0;
+    repNextMs = 0;
+}
 
 #include <stdarg.h>
 static void out(const char* fmt, ...) {
@@ -142,6 +190,7 @@ static int isPrefix(void) {
 
 static void releaseActive(void) {
     if (!actActive) return;
+    if (repSrc && has(actFrom, actFromn, repSrc)) stopRepeat();
     for (int i = 0; i < actTon; i++) emitKey(actTo[i], 0);
     actActive = 0; actTon = 0; actFromn = 0;
 }
@@ -152,6 +201,7 @@ static void handleKey(int code, int value) {
 
     /* IME 桥接 / WebView 直投：只上报，不转发（支持按 evdev、常驻 K 或 MSC_SCAN 匹配） */
     if (swallowAll || has(swl, swln, code) || has(keepSwl, keepSwln, code) || (scan && has(sws, swsn, scan))) {
+        if (value == 0 && code == repSrc) stopRepeat();
         out("K %d %d 2 %d", code, value, scan);
         return;
     }
@@ -165,6 +215,7 @@ static void handleKey(int code, int value) {
             for (int i = 0; i < m->ton; i++) { actTo[actTon++] = m->to[i]; emitKey(m->to[i], 1); }
             for (int i = 0; i < m->fromn; i++) actFrom[actFromn++] = m->from[i];
             for (int i = 0; i < m->fromn; i++) add(supp, &suppn, m->from[i]);
+            if (m->ton == 1) startRepeat(code, m->to[0]);
             out("K %d 1 1 %d", code, scan);
             return;
         }
@@ -172,11 +223,13 @@ static void handleKey(int code, int value) {
         if (actActive && has(actFrom, actFromn, code)) { out("K %d 1 1 %d", code, scan); return; }
         out("K %d 1 0 %d", code, scan);
         emitKey(code, value);
+        startRepeat(code, code);
         return;
     }
 
     if (value == 0) {                     /* 抬起 */
         del(held, &heldn, code);
+        if (code == repSrc) stopRepeat();
         if (actActive && has(actFrom, actFromn, code)) {
             int still = 0;
             for (int i = 0; i < actFromn; i++) if (has(held, heldn, actFrom[i])) still = 1;
@@ -190,10 +243,7 @@ static void handleKey(int code, int value) {
         emitKey(code, value);
         return;
     }
-    /* value == 2 自动重复 */
-    if (has(supp, suppn, code) || (actActive && has(actFrom, actFromn, code))) { out("K %d 2 1 %d", code, scan); return; }
-    out("K %d 2 0 %d", code, scan);
-    emitKey(code, value);
+    /* value == 2：由 padkeymapd 自己的定时连发状态机统一驱动，忽略物理驱动残留的 value==2 */
 }
 
 static void* reader(void* arg) {
@@ -204,17 +254,51 @@ static void* reader(void* arg) {
         fd_set f; FD_ZERO(&f);
         for (int i = 0; i < kfdn; i++) { FD_SET(kfds[i], &f); if (kfds[i] > maxfd) maxfd = kfds[i]; }
         if (maxfd < 0) { usleep(100000); continue; }
-        struct timeval tv = {0, 200000};
+
+        long long waitMs = 200;
+        pthread_mutex_lock(&stateLock);
+        if (repOut > 0 && repNextMs > 0) {
+            long long remain = repNextMs - nowMs();
+            waitMs = remain > 0 ? remain : 0;
+            if (waitMs > 50) waitMs = 50;
+        }
+        pthread_mutex_unlock(&stateLock);
+
+        struct timeval tv;
+        tv.tv_sec = waitMs / 1000;
+        tv.tv_usec = (waitMs % 1000) * 1000;
         int r = select(maxfd + 1, &f, NULL, NULL, &tv);
-        if (r <= 0) continue;
-        for (int i = 0; i < kfdn; i++) {
-            if (!FD_ISSET(kfds[i], &f)) continue;
-            ssize_t n = read(kfds[i], &ev, sizeof(ev));
-            if (n != (ssize_t)sizeof(ev)) continue;
-            if (ev.type == EV_MSC && ev.code == MSC_SCAN) { lastScan = ev.value; }
-            else if (ev.type == EV_KEY) handleKey(ev.code, ev.value);
-            else if (ev.type == EV_SYN) { /* 直通事件在 emitKey 内处理 */ }
-            else { emit(ev.type, ev.code, ev.value); }
+        if (r > 0) {
+            for (int i = 0; i < kfdn; i++) {
+                if (!FD_ISSET(kfds[i], &f)) continue;
+                ssize_t n = read(kfds[i], &ev, sizeof(ev));
+                if (n != (ssize_t)sizeof(ev)) continue;
+                pthread_mutex_lock(&stateLock);
+                if (ev.type == EV_MSC && ev.code == MSC_SCAN) { lastScan = ev.value; }
+                else if (ev.type == EV_KEY) handleKey(ev.code, ev.value);
+                else if (ev.type == EV_SYN) { /* 直通事件在 emitKey 内处理 */ }
+                else { emit(ev.type, ev.code, ev.value); }
+                pthread_mutex_unlock(&stateLock);
+            }
+        }
+
+        int fireCode = 0;
+        pthread_mutex_lock(&stateLock);
+        if (repOut > 0 && repNextMs > 0 && nowMs() >= repNextMs) {
+            fireCode = repOut;
+            repNextMs = nowMs() + repPeriodMs;
+        }
+        pthread_mutex_unlock(&stateLock);
+
+        if (fireCode > 0) {
+            /* 瞬抬 + 1ms + 瞬按：保证两帧时间戳递增，穿透内核去重、Android 13 忽略
+               value==2 以及无障碍过滤层截断连发的问题；且 45ms < Android 400ms 超时，
+               不会与系统原生连发叠加成双倍速。 */
+            emitKey(fireCode, 0);
+            usleep(1000);
+            pthread_mutex_lock(&stateLock);
+            if (repOut == fireCode) emitKey(fireCode, 1);
+            pthread_mutex_unlock(&stateLock);
         }
     }
     return NULL;
@@ -397,10 +481,36 @@ int main(void) {
                 }
                 break;
             }
-            case 'M': parseMaps(line + 2); break;
-            case 'C': mapn = 0; out("E 映射表已清空"); break;
+            case 'M':
+                pthread_mutex_lock(&stateLock);
+                stopRepeat();
+                parseMaps(line + 2);
+                pthread_mutex_unlock(&stateLock);
+                break;
+            case 'C':
+                pthread_mutex_lock(&stateLock);
+                stopRepeat();
+                mapn = 0;
+                pthread_mutex_unlock(&stateLock);
+                out("E 映射表已清空");
+                break;
+            case 'R': {   /* 设置长按连发参数：R <delayMs> <periodMs> */
+                int d = 400, p = 45;
+                if (sscanf(line + 2, "%d %d", &d, &p) == 2) {
+                    pthread_mutex_lock(&stateLock);
+                    repDelayMs = d;
+                    repPeriodMs = p;
+                    if (d <= 0 || p <= 0) stopRepeat();
+                    pthread_mutex_unlock(&stateLock);
+                    out("E 长按连发参数已更新：delay=%dms period=%dms", repDelayMs, repPeriodMs);
+                }
+                break;
+            }
             case 'B': {   /* XA：吞掉所有键 */
+                pthread_mutex_lock(&stateLock);
                 swallowAll = atoi(line + 2);
+                if (swallowAll) stopRepeat();
+                pthread_mutex_unlock(&stateLock);
                 out("E 全键直投模式 = %d", swallowAll);
                 break;
             }
@@ -465,8 +575,20 @@ int main(void) {
                 if (tc > 0) { out("E 测试抬起 evdev %d（走完整链路）", tc); handleKey(tc, 0); }
                 break;
             }
-            case 'U': for (int i = 0; i < kfdn; i++) { ioctl(kfds[i], EVIOCGRAB, 0); close(kfds[i]); } kfdn = 0; kfd = -1; out("E 已释放全部独占"); break;
-            case 'Q': running = 0; goto done;
+            case 'U':
+                pthread_mutex_lock(&stateLock);
+                stopRepeat();
+                pthread_mutex_unlock(&stateLock);
+                for (int i = 0; i < kfdn; i++) { ioctl(kfds[i], EVIOCGRAB, 0); close(kfds[i]); }
+                kfdn = 0; kfd = -1;
+                out("E 已释放全部独占");
+                break;
+            case 'Q':
+                pthread_mutex_lock(&stateLock);
+                stopRepeat();
+                pthread_mutex_unlock(&stateLock);
+                running = 0;
+                goto done;
             default: break;
         }
     }
