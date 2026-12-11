@@ -55,11 +55,13 @@ static int held[MAXK];  static int heldn = 0;        /* 当前按下的物理键
 static int supp[MAXK];  static int suppn = 0;        /* 已被吞掉的物理键 */
 static int lastScan = 0;                             /* 最近一次 MSC_SCAN（HID usage） */
 static int actTo[MAXK]; static int actTon = 0;       /* 当前注入的目标键 */
-static int swl[64]; static int swln = 0;             /* 只上报不转发的键（IME 桥接） */
+static int swl[64]; static int swln = 0;             /* IME 桥接/按 evdev 吞键（X 命令） */
+static int keepSwl[32]; static int keepSwln = 0;     /* 常驻吞键（K 命令，与 X 独立） */
 static int swallowAll = 0;                           /* 1 = 吞掉所有键 */
 static int sws[32]; static int swsn = 0;             /* 按 MSC_SCAN 吞的键 */
 static int actFrom[MAXK]; static int actFromn = 0;
 static int actActive = 0;
+static int readerStarted = 0;                        /* 防止重复创建并发 reader 线程 */
 
 #include <stdarg.h>
 static void out(const char* fmt, ...) {
@@ -148,8 +150,8 @@ static void handleKey(int code, int value) {
     int scan = lastScan;
     lastScan = 0;   /* 扫描码只对紧随其后的那个按键有效，用完即清 */
 
-    /* IME 桥接 / WebView 直投：只上报，不转发（支持按 evdev 或 MSC_SCAN 匹配） */
-    if (swallowAll || has(swl, swln, code) || (scan && has(sws, swsn, scan))) {
+    /* IME 桥接 / WebView 直投：只上报，不转发（支持按 evdev、常驻 K 或 MSC_SCAN 匹配） */
+    if (swallowAll || has(swl, swln, code) || has(keepSwl, keepSwln, code) || (scan && has(sws, swsn, scan))) {
         out("K %d %d 2 %d", code, value, scan);
         return;
     }
@@ -242,13 +244,20 @@ static int setupUinput(void) {
     ioctl(ufd, UI_SET_EVBIT, EV_SYN);
     ioctl(ufd, UI_SET_EVBIT, EV_MSC);
     ioctl(ufd, UI_SET_MSCBIT, MSC_SCAN);
-    /* 跳过四个方向键：四键齐全会让系统加上 SOURCE_DPAD，Chrome/UU远程 等会拒收整个设备的事件。
-       方向键已改由 WebView 直投 / Shizuku 注入，虚拟键盘不需要它们。 */
+    /* Android EventHub 判定 InputDeviceClass::DPAD (Sources 0x301) 需要同时具备
+       DPAD_UP + DPAD_DOWN + DPAD_LEFT + DPAD_RIGHT + DPAD_CENTER 五个键。
+       AOSP Generic.kl 里唯一映射到 DPAD_CENTER 的是 KEY_SELECT (0x161=353)。
+       因此只需跳过 352(KEY_OK)/353(KEY_SELECT)/232(KEY_REPLY)/BTN_DPAD_*，即可在
+       保持纯键盘 Sources 0x101（无 DPAD）的前提下原生支持四个方向键直通与长按连发！ */
     for (int k = 1; k <= 0xFF; k++) {
-        if (k == KEY_UP || k == KEY_DOWN || k == KEY_LEFT || k == KEY_RIGHT) continue;
+        if (k == 232) continue;   /* KEY_REPLY：个别老厂商 .kl 会映射为 DPAD_CENTER */
         ioctl(ufd, UI_SET_KEYBIT, k);
     }
-    for (int k = 0x160; k <= 0x2FF; k++) ioctl(ufd, UI_SET_KEYBIT, k);
+    for (int k = 0x160; k <= 0x2FF; k++) {
+        if (k == 0x160 || k == 0x161) continue;              /* KEY_OK / KEY_SELECT(DPAD_CENTER) */
+        if (k >= 0x220 && k <= 0x223) continue;              /* BTN_DPAD_UP/DOWN/LEFT/RIGHT */
+        ioctl(ufd, UI_SET_KEYBIT, k);
+    }
     struct uinput_setup us;
     memset(&us, 0, sizeof(us));
     us.id.bustype = BUS_USB;
@@ -335,6 +344,14 @@ static void doGrab(const char* path) {
     }
 }
 
+static void ensureReader(void) {
+    if (readerStarted) return;
+    readerStarted = 1;
+    pthread_t th;
+    pthread_create(&th, NULL, reader, NULL);
+    pthread_detach(th);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (!setupUinput()) return 1;
@@ -348,7 +365,7 @@ int main(void) {
         switch (line[0]) {
             case 'G': {
                 doGrab(line + 2);
-                pthread_t th; pthread_create(&th, NULL, reader, NULL); pthread_detach(th);
+                ensureReader();
                 break;
             }
             case 'D': {
@@ -371,13 +388,13 @@ int main(void) {
                 char paths[MAXKB][64];
                 int n = findAllKeyboards(paths, MAXKB);
                 for (int i = 0; i < n; i++) doGrab(paths[i]);
-                if (n > 0) { out("E 共独占 %d 个键盘（实际成功 %d 个）", n, kfdn);
-                if (kfdn == 0) out("E 严重错误：一个键盘都没抓到！按键无法拦截");
-                pthread_t th;
-                pthread_create(&th, NULL, reader, NULL);
-                pthread_detach(th);
-            }
-                else out("E 未找到物理键盘设备");
+                if (n > 0) {
+                    out("E 共独占 %d 个键盘（实际成功 %d 个）", n, kfdn);
+                    if (kfdn == 0) out("E 严重错误：一个键盘都没抓到！按键无法拦截");
+                    ensureReader();
+                } else {
+                    out("E 未找到物理键盘设备");
+                }
                 break;
             }
             case 'M': parseMaps(line + 2); break;
@@ -407,12 +424,12 @@ int main(void) {
                 }
                 break;
             }
-            case 'K': {   /* 常驻吞键：方向键等由 App 走 Shizuku 注入 */
-                swln = 0;
+            case 'K': {   /* 常驻吞键：独立于 X，避免被后续 X 命令覆盖 */
+                keepSwln = 0;
                 char* s4 = NULL;
-                for (char* t = strtok_r(line + 2, ",", &s4); t && swln < 64; t = strtok_r(NULL, ",", &s4))
-                    swl[swln++] = atoi(t);
-                out("E 常驻吞键已设置：%d 个", swln);
+                for (char* t = strtok_r(line + 2, ",", &s4); t && keepSwln < 32; t = strtok_r(NULL, ",", &s4))
+                    keepSwl[keepSwln++] = atoi(t);
+                out("E 常驻吞键已设置：%d 个", keepSwln);
                 break;
             }
             case 'S': {   /* 按 MSC_SCAN 吞键（hex） */

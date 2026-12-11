@@ -109,16 +109,16 @@ keylayout 里是 `key usage 0x0c0390 LANGUAGE_SWITCH` —— HID 消费页 usage
 
 抓取规则：`完整字母键盘` **或** `功能键行节点（≥8 个 KEY 且含 BACK/HOMEPAGE 等）`，并排除内置设备（`qwerty` / `gpio-keys` / `uinput` …）。
 
-### 3. 虚拟键盘**不能**声明四个方向键
+### 3. 虚拟键盘**不能**凑齐 `DPAD` 五件套（必须排除 `DPAD_CENTER`）
 
-四个方向键齐全 → Android 加上 `AINPUT_SOURCE_DPAD` → **Chrome / UU远程 会拒收整个设备的事件**。
+Android `EventHub` 在检测到单个输入设备同时具备 `DPAD_UP + DPAD_DOWN + DPAD_LEFT + DPAD_RIGHT + DPAD_CENTER` 时，才会给它加上 `AINPUT_SOURCE_DPAD`（`Sources 0x301`），导致 Chrome / UU远程 拒收整个设备的事件。
 
 ```
-声明 上+下         → Sources 0x101（纯键盘）→ 正常接收 ✓
-声明 上+下+左+右   → Sources 0x301（带 DPAD）→ 全部拒收 ✗
+含 KEY_SELECT(353=DPAD_CENTER) + 四方向键 → Sources 0x301（带 DPAD）→ 全部拒收 ✗
+排除 352/353/232/BTN_DPAD_* + 保留四方向键 → Sources 0x101（纯键盘）→ 原生直通 ✓
 ```
 
-方向键改走 WebView 直投 / Shizuku Binder 直调 `IInputManager.injectInputEvent`（毫秒级延迟，支持长按连发；异常或 Root 模式自动回落 `input keyevent`），虚拟键盘不需要它们。
+因此 `padkeymapd` 在保留完整四个方向键的同时精准排除 `DPAD_CENTER`（`353` 等），实现 0ms 原生直通、长按连发与 `Shift/Ctrl/Alt + 方向键` 组合键；内置浏览器前台仍走 WebView 全键直投，App 侧亦保留 Shizuku Binder `IInputManager.injectInputEvent` 注入能力。
 
 ### 4. 兜底注入必须**直写 uinput**，否则死循环
 

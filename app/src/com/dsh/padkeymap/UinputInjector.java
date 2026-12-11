@@ -54,9 +54,9 @@ public class UinputInjector {
 
     /**
      * 方向键（evdev 103/108/105/106）。
-     * 虚拟键盘若声明了全部四个方向键，Android 会给它加上 {@code SOURCE_DPAD}，
-     * 而带 DPAD 的设备其事件会被 Chrome / UU远程 等整体拒收 —— 所以这几个键
-     * 不走虚拟键盘，改由 WebView 直投或 Binder ({@code IInputManager}) / shell 注入。
+     * 虚拟键盘已通过排除 DPAD_CENTER(353) 避免了 SOURCE_DPAD，因此方向键默认直接走
+     * uinput 虚拟键盘原生直通（0ms 延迟、原生长按连发、支持组合键）；仅在内置浏览器
+     * 全键直投模式（B 1）或自定义映射吞键时才走此路径。
      */
     private static final int[] ARROW_EVDEV   = {103, 108, 105, 106};
     private static final int[] ARROW_ANDROID = {
@@ -341,12 +341,12 @@ public class UinputInjector {
     private void dispatchSwallowedKey(int ev, int val, int scan) {
         boolean down = val != 0;
 
-        // 方向键：虚拟键盘发不了（会触发 SOURCE_DPAD），走 WebView 直投或 Binder(IInputManager) 注入
+        // 方向键（仅在 WebView 全键直投或被规则显式吞掉时进入这里）
         for (int i = 0; i < ARROW_EVDEV.length; i++) {
             if (ev == ARROW_EVDEV[i]) {
                 WebViewActivity wv = WebViewActivity.get();
                 if (wv != null && wv.isReady()) {
-                    if (val == 0 || val == 1) wv.sendKeyRaw(ARROW_ANDROID[i], ev, down);
+                    wv.sendKeyRaw(ARROW_ANDROID[i], ev, down);
                 } else {
                     priv.injectKeyAsync(ARROW_ANDROID[i], ev, val);
                 }
@@ -462,7 +462,7 @@ public class UinputInjector {
 
         send(normal.toString());
         send(swallowScan.length() > 2 ? swallowScan.toString() : "S ");
-        send("K 103,108,105,106");   // 方向键常驻吞掉
+        send("K ");   // 方向键已由虚拟键盘原生直通（排除 DPAD_CENTER 353 后无 SOURCE_DPAD）
 
         if (webViewActive) {
             send("B 1");
