@@ -58,7 +58,7 @@ import java.util.List;
  *       既不闪也不卡；用户往上翻看历史时不会被强行拽回底部。</li>
  * </ul>
  */
-public class MainActivity extends Activity implements UinputInjector.Listener {
+public class MainActivity extends Activity implements UinputInjector.Listener, PrivilegeManager.StateListener {
 
     /* ==================== 视图 ==================== */
     private View swEnable, toggleDot, bannerBox, contentRoot, captureBox, capDot, logBody, advBody;
@@ -70,7 +70,7 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
     private LinearLayout statusBox, modeBox, listBox, monitorBox, capRows, undoBox;
     private ScrollView monitorScroll;
     private View fldFrom, fldTo, btnCapSrc, btnCapDst, btnResetRules;
-    private Button btnAdd, btnFixAll, btnUndo;
+    private Button btnAdd, btnFixAll, btnUndo, btnBackend, btnDiag;
     private CheckBox cbConsume;
 
     /* ==================== 运行状态 ==================== */
@@ -101,8 +101,6 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
 
     private ObjectAnimator pulse;
     private Runnable bannerAction;
-
-    private static volatile boolean sStarting = false;
 
     /* ==================== 生命周期 ==================== */
 
@@ -135,12 +133,10 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
 
         attachUi();
 
+        UinputInjector.get(this).setListener(this);
+        PrivilegeManager.get(this).addStateListener(this);
         KeepAliveService.start(this);
         ui.post(this::poll);
-        ui.postDelayed(this::watchdog, 8000);
-        // 只有「全新启动」才主动拉引擎：重启 Activity 时引擎还活着，
-        // 再 start 一次会去抢已经属于自己的 EVIOCGRAB，反而把独占搞坏。
-        if (b == null) ui.postDelayed(this::restartInjector, 600);
     }
 
     /**
@@ -242,9 +238,15 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
 
     @Override
     protected void onDestroy() {
+        PrivilegeManager.get(this).removeStateListener(this);
         ui.removeCallbacksAndMessages(null);
         setPulse(false);
         super.onDestroy();
+    }
+
+    @Override
+    public void onPrivilegeStateChanged() {
+        ui.post(this::refreshStatus);
     }
 
     private void bind() {
@@ -293,6 +295,8 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         advBody = findViewById(R.id.advBody);
         tvAdvToggle = findViewById(R.id.tvAdvToggle);
         ivAdvChevron = findViewById(R.id.ivAdvChevron);
+        btnBackend = findViewById(R.id.btnBackend);
+        btnDiag = findViewById(R.id.btnDiag);
     }
 
     private void setupListeners() {
@@ -358,6 +362,8 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         findViewById(R.id.btnImeTest).setOnClickListener(v -> imeSendMeta(false));
         findViewById(R.id.btnImeCombo).setOnClickListener(v -> imeSendMeta(true));
         findViewById(R.id.btnImeSet).setOnClickListener(v -> openSettings(Settings.ACTION_INPUT_METHOD_SETTINGS, "打不开输入法设置"));
+        btnBackend.setOnClickListener(v -> showBackendPicker());
+        btnDiag.setOnClickListener(v -> copyDiagnostics());
         findViewById(R.id.btnWebView).setOnClickListener(v ->
                 startActivity(new Intent(this, WebViewActivity.class)));
         findViewById(R.id.btnRestart).setOnClickListener(v -> {
@@ -365,6 +371,7 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
             restartInjector();
         });
 
+        updateBackendButton();
         tvFrom.setText(KeyNames.name(pickFrom));
         tvTo.setText(KeyNames.name(pickTo));
     }
@@ -384,8 +391,8 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
 
         addStatusRow("无障碍服务", "收不到按键事件，也看不到注入回读",
                 () -> openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS, "打不开无障碍设置"));
-        addStatusRow("Shizuku", "没有它就没有 shell 权限，引擎起不来",
-                this::askShizuku);
+        addStatusRow("特权后端 (Shizuku / Root)", "用于启动 evdev 引擎（支持免 Root Shizuku 或可选 Root）",
+                this::askPrivilege);
         addStatusRow("evdev 注入引擎", "在系统之前拿到按键，是映射的核心",
                 this::restartInjector);
         addStatusRow("键盘独占", "独占后系统看不到原始按键，避免双触发",
@@ -418,10 +425,13 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
 
     private void refreshStatus() {
         UinputInjector inj = UinputInjector.get(this);
+        PrivilegeManager priv = PrivilegeManager.get(this);
 
         boolean a11y = a11yOn();
-        boolean shAlive = inj != null && inj.shizukuAlive();
-        boolean shPerm = inj != null && inj.hasShizukuPermission();
+        boolean shAlive = priv.shizukuAlive();
+        boolean shPerm = priv.hasShizukuPermission();
+        int prefBackend = Prefs.backend(this);
+        int activeBackend = priv.activeBackend();
         boolean engine = inj != null && inj.isReady();
         boolean grabbed = inj != null && inj.isGrabbed();
         boolean ime = imeOn();
@@ -432,12 +442,17 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
                 a11y ? "已开启" : "未开启",
                 a11y ? null : "点这一行去开启");
 
-        if (!shAlive) {
-            setRow(1, ST_OFF, "未运行", "先打开 Shizuku App 启动服务");
-        } else if (!shPerm) {
-            setRow(1, ST_WARN, "待授权", "点这一行申请权限");
+        if (activeBackend == PrivilegeManager.ACTIVE_SHIZUKU) {
+            setRow(1, ST_OK, "Shizuku 已授权",
+                    priv.hasWriteSecureSettings() ? null : "点击授权自动配置（已可运行）");
+        } else if (activeBackend == PrivilegeManager.ACTIVE_ROOT) {
+            setRow(1, ST_OK, "Root 已就绪", null);
+        } else if (prefBackend == Prefs.BACKEND_ROOT) {
+            setRow(1, ST_OFF, "Root 不可用", "未检测到 su 权限，点此重新检测或切换后端");
+        } else if (shAlive && !shPerm) {
+            setRow(1, ST_WARN, "待授权", "点这一行申请 Shizuku 权限");
         } else {
-            setRow(1, ST_OK, "已授权", null);
+            setRow(1, ST_OFF, "未就绪", "先打开 Shizuku App 启动服务（或在高级中切 Root）");
         }
 
         setRow(2, engine ? ST_OK : ST_OFF,
@@ -452,6 +467,8 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         setRow(4, ime ? ST_OK : ST_WARN,
                 ime ? "已启用" : "未启用",
                 ime ? null : "点这一行去切换输入法");
+
+        updateBackendButton();
 
         int total = statusRows.size();
         tvHealth.setText(okCount + "/" + total + " 就绪");
@@ -999,7 +1016,7 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         }
     }
 
-    /* ==================== 轮询 / 看门狗 ==================== */
+    /* ==================== 轮询（仅刷 UI，后台守护统一由 KeepAliveService 协调） ==================== */
 
     private void poll() {
         renderMonitor();
@@ -1008,35 +1025,14 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         ui.postDelayed(this::poll, 350);
     }
 
-    /**
-     * 看门狗：系统会周期性把输入法和无障碍服务列表重置回去，定时重放；
-     * 引擎要是没了，也在这里补拉一次（静默，不弹提示）。
-     * 常驻前台服务 {@link KeepAliveService} 里也有一份，两边互为保险。
-     */
-    private void watchdog() {
-        try {
-            UinputInjector inj = UinputInjector.get(this);
-            if (inj != null) {
-                if (inj.isReady()) inj.autoConfigure();
-                else restartInjector(true);
-            }
-        } catch (Throwable ignored) { }
-        ui.postDelayed(this::watchdog, 8000);
-    }
-
     /* ==================== 动作 ==================== */
 
-    /** 主开关：写状态 + 更新外观 + 启停引擎 */
+    /** 主开关：写状态 + 更新外观 + 通知唯一后台协调器启停引擎 */
     private void setEnabled(boolean on) {
         Prefs.setEnabled(this, on);
         updateEnabledUi();
-        if (on) {
-            restartInjector();
-        } else {
-            UinputInjector inj = UinputInjector.get(this);
-            if (inj != null) inj.stop();
-            ui.postDelayed(this::refreshStatus, 400);
-        }
+        KeepAliveService.syncNow(this);
+        ui.postDelayed(this::refreshStatus, 600);
         toast(on ? "映射已启用" : "映射已停用，按键将原样直通");
     }
 
@@ -1052,48 +1048,32 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
 
     private void fixAll() {
         toast("正在修复…");
-        KeyLog.add("★ 一键修复：重放无障碍 / 输入法 / 引擎 / 独占");
-        new Thread(() -> {
+        KeyLog.add("★ 一键修复：增量重放无障碍 / 输入法 / 引擎 / 独占");
+        if (!Prefs.enabled(this)) {
+            Prefs.setEnabled(this, true);
+            updateEnabledUi();
+        }
+        UinputInjector.get(this).setListener(this);
+        KeepAliveService.restartEngine(this);
+        ui.postDelayed(() -> {
+            refreshStatus();
             UinputInjector inj = UinputInjector.get(this);
-            try { inj.autoConfigure(); } catch (Throwable ignored) { }
-            if (!inj.isReady()) inj.start();
-            inj.setListener(this);
-            inj.grabAuto();
-            try { Thread.sleep(500); } catch (InterruptedException ignored) { }
-            inj.setMaps(Prefs.maps(this));
-            ui.post(() -> {
-                refreshStatus();
-                toast("修复完成，看上面的状态");
-            });
-        }).start();
+            if (inj.isReady()) toast("修复完成，引擎已就绪");
+            else toast("修复未完全就绪：" + (inj.lastError().isEmpty() ? "请检查上方状态" : inj.lastError()));
+        }, 1800);
     }
 
-    /** 用户主动点的重启：失败要弹提示 */
+    /** 用户主动点的重启：交由 KeepAliveService 串行协调并在完成后提示结果 */
     private void restartInjector() {
-        restartInjector(false);
-    }
-
-    /**
-     * @param quiet true = 看门狗触发的补拉，失败不弹提示（否则每 8 秒弹一次）
-     */
-    private void restartInjector(boolean quiet) {
-        if (sStarting) return;
-        sStarting = true;
-        new Thread(() -> {
+        UinputInjector.get(this).setListener(this);
+        KeepAliveService.restartEngine(this);
+        ui.postDelayed(() -> {
+            refreshStatus();
             UinputInjector inj = UinputInjector.get(this);
-            boolean ok = inj.start();
-            if (ok) {
-                inj.setListener(this);
-                inj.grabAuto();
-                try { Thread.sleep(400); } catch (InterruptedException ignored) { }
-                inj.setMaps(Prefs.maps(this));
+            if (!inj.isReady() && !inj.lastError().isEmpty()) {
+                toast("引擎启动失败：" + inj.lastError());
             }
-            ui.post(() -> {
-                sStarting = false;
-                refreshStatus();
-                if (!ok && !quiet) toast("引擎启动失败：" + inj.lastError());
-            });
-        }).start();
+        }, 1600);
     }
 
     private void regrab() {
@@ -1104,15 +1084,75 @@ public class MainActivity extends Activity implements UinputInjector.Listener {
         toast("已重新尝试独占键盘");
     }
 
-    private void askShizuku() {
-        UinputInjector inj = UinputInjector.get(this);
-        if (inj == null || !inj.shizukuAlive()) {
-            toast("Shizuku 未运行：先打开 Shizuku App 并启动服务");
+    private void askPrivilege() {
+        PrivilegeManager priv = PrivilegeManager.get(this);
+        int pref = Prefs.backend(this);
+        if (pref == Prefs.BACKEND_ROOT) {
+            toast("正在重新检测 Root (su) 权限…");
+            priv.probeRootAsync(true);
+            KeepAliveService.syncNow(this);
             return;
         }
-        inj.requestShizukuPermission();
-        toast("已请求权限，弹窗里点「允许」");
-        ui.postDelayed(this::restartInjector, 1500);
+        if (priv.shizukuAlive() && !priv.hasShizukuPermission()) {
+            priv.requestShizukuPermission();
+            toast("已请求 Shizuku 权限，弹窗里点「允许」");
+            return;
+        }
+        if (priv.activeBackend() == PrivilegeManager.ACTIVE_NONE) {
+            toast("Shizuku 未运行：请先打开 Shizuku App 启动服务（或在高级中切 Root）");
+            priv.probeRootAsync(true);
+            return;
+        }
+        KeepAliveService.syncNow(this);
+        toast("权限后端已就绪：" + priv.activeBackendName());
+    }
+
+    private void updateBackendButton() {
+        if (btnBackend == null) return;
+        int b = Prefs.backend(this);
+        String shortName = b == Prefs.BACKEND_SHIZUKU ? "仅 Shizuku"
+                : (b == Prefs.BACKEND_ROOT ? "仅 Root" : "自动");
+        btnBackend.setText("权限后端：" + shortName);
+    }
+
+    private void showBackendPicker() {
+        final String[] items = {
+                Prefs.backendLabel(Prefs.BACKEND_AUTO),
+                Prefs.backendLabel(Prefs.BACKEND_SHIZUKU),
+                Prefs.backendLabel(Prefs.BACKEND_ROOT),
+        };
+        int cur = Prefs.backend(this);
+        new AlertDialog.Builder(this)
+                .setTitle("选择权限后端")
+                .setSingleChoiceItems(items, cur, (d, which) -> {
+                    Prefs.setBackend(this, which);
+                    updateBackendButton();
+                    d.dismiss();
+                    PrivilegeManager.get(this).probeRootAsync(true);
+                    KeepAliveService.restartEngine(this);
+                    KeyLog.add("★ 权限后端已切换为：" + Prefs.backendLabel(which));
+                    toast("已切换：" + Prefs.backendLabel(which));
+                    ui.postDelayed(this::refreshStatus, 1000);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void copyDiagnostics() {
+        toast("正在采集诊断信息…");
+        new Thread(() -> {
+            String report = UinputInjector.get(this).buildDiagnosticReport();
+            ui.post(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("PadKeyMap 诊断报告", report));
+                    KeyLog.add("★ 已复制诊断报告（" + report.length() + " 字符）");
+                    toast("已复制诊断报告到剪贴板");
+                } catch (Throwable t) {
+                    toast("复制诊断信息失败");
+                }
+            });
+        }, "pm-diag").start();
     }
 
     private void openSettings(String action, String errMsg) {
