@@ -21,13 +21,30 @@ public class Prefs {
     private static final String K_MODE    = "mode";
     private static final String K_MAPS    = "maps";
     private static final String K_SCHEMA  = "schema";
+    private static final String K_BACKEND = "privilege_backend";
     /** 数据结构版本：升级时自动重刷预设 */
     public static final int SCHEMA = Presets.SCHEMA;
+
+    /** 权限后端策略：自动（优先 Shizuku，回落 Root）/ 仅 Shizuku / 仅 Root */
+    public static final int BACKEND_AUTO    = 0;
+    public static final int BACKEND_SHIZUKU = 1;
+    public static final int BACKEND_ROOT    = 2;
 
     public static SharedPreferences sp(Context c) { return c.getSharedPreferences(FILE, Context.MODE_PRIVATE); }
 
     public static boolean enabled(Context c) { return sp(c).getBoolean(K_ENABLED, true); }
     public static void setEnabled(Context c, boolean v) { sp(c).edit().putBoolean(K_ENABLED, v).apply(); }
+
+    public static int backend(Context c) { return sp(c).getInt(K_BACKEND, BACKEND_AUTO); }
+    public static void setBackend(Context c, int b) { sp(c).edit().putInt(K_BACKEND, b).apply(); }
+
+    public static String backendLabel(int b) {
+        switch (b) {
+            case BACKEND_SHIZUKU: return "仅 Shizuku";
+            case BACKEND_ROOT:    return "仅 Root (su)";
+            default:              return "自动（优先 Shizuku，回落 Root）";
+        }
+    }
 
     public static int mode(Context c) { return sp(c).getInt(K_MODE, Presets.MODE_MACOS); }
     public static void setMode(Context c, int m) { sp(c).edit().putInt(K_MODE, m).apply(); }
