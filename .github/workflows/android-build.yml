@@ -43,6 +43,29 @@ jobs:
           python3 tools/check_layouts.py -v
           bash -n build.sh setup.sh
 
+      - name: Prepare fixed signing keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASS: ${{ secrets.SIGNING_KEYSTORE_PASS }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            KS_PATH="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+            echo "KEYSTORE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASS=${SIGNING_KEYSTORE_PASS:-android}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${SIGNING_KEY_ALIAS:-padkeymap}" >> "$GITHUB_ENV"
+            echo "KEY_PASS=${SIGNING_KEY_PASS:-${SIGNING_KEYSTORE_PASS:-android}}" >> "$GITHUB_ENV"
+            echo "REQUIRE_KEYSTORE=1" >> "$GITHUB_ENV"
+            echo "✓ 已加载仓库固定签名密钥（SIGNING_KEYSTORE_BASE64）"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "✗ 发布 tag（${GITHUB_REF_NAME}）必须先在仓库 Secrets 中配置 SIGNING_KEYSTORE_BASE64，禁止使用随机临时签名！"
+            exit 1
+          else
+            echo "! 未配置 SIGNING_KEYSTORE_BASE64（PR/调试构建将使用临时调试签名）"
+          fi
+
       - name: Build PadKeyMap.apk
         run: |
           bash build.sh

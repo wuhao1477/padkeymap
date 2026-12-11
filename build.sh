@@ -11,7 +11,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$ROOT/app"
 OUT="$ROOT/out"
 JARS="$ROOT/libs/jar"
-KS="$ROOT/debug.keystore"
+KS="${KEYSTORE:-$ROOT/debug.keystore}"
+KS_PASS="${KEYSTORE_PASS:-android}"
+KS_ALIAS="${KEY_ALIAS:-padkeymap}"
+KS_KEY_PASS="${KEY_PASS:-$KS_PASS}"
+REQUIRE_KS="${REQUIRE_KEYSTORE:-0}"
 APK="$ROOT/PadKeyMap.apk"
 
 SDK="${ANDROID_SDK:-/opt/android-sdk}"
@@ -81,13 +85,19 @@ $BT/zipalign -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
 echo "[7/7] 签名"
 if [ ! -f "$KS" ]; then
-  keytool -genkeypair -keystore "$KS" -storepass android -keypass android \
-    -alias padkeymap -keyalg RSA -keysize 2048 -validity 10000 \
+  if [ "$REQUIRE_KS" = "1" ]; then
+    echo "✗ 找不到指定的签名密钥库：$KS（已启用 REQUIRE_KEYSTORE=1，禁止生成临时随机签名）"
+    exit 1
+  fi
+  keytool -genkeypair -keystore "$KS" -storepass "$KS_PASS" -keypass "$KS_KEY_PASS" \
+    -alias "$KS_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=PadKeyMap, OU=Dev, O=DSH, L=CN, S=CN, C=CN" >/dev/null 2>&1
 fi
-$BT/apksigner sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
+$BT/apksigner sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
+  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_KEY_PASS" \
   --out "$APK" "$OUT/aligned.apk"
 
 echo "=== 产物 ==="
 ls -lh "$APK"
 $BT/aapt2 dump badging "$APK" 2>/dev/null | head -3
+$BT/apksigner verify --print-certs "$APK" 2>/dev/null | grep -E "Signer #1 certificate (DN|SHA-256)" || true
