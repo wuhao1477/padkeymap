@@ -1,7 +1,9 @@
 package com.dsh.padkeymap;
 
 import android.content.Context;
-import android.content.pm.PackageManager;
+import android.content.pm.PackageInfo;
+import android.os.Build;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
 
@@ -12,17 +14,21 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.Date;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-
-import rikka.shizuku.Shizuku;
 
 /**
  * {@code padkeymapd} 守护进程的客户端。
  *
- * <p>守护进程以 shell 身份（Shizuku）运行，用 {@code EVIOCGRAB} 独占物理键盘，
- * 在 evdev 层完成映射后经 uinput 注入 —— 系统 InputReader 完全看不到原始按键。
+ * <p>守护进程通过 {@link PrivilegeManager}（Shizuku shell 身份或可选 Root 身份）运行，
+ * 用 {@code EVIOCGRAB} 独占物理键盘，在 evdev 层完成映射后经 uinput 注入 ——
+ * 系统 InputReader 完全看不到原始按键。
  *
  * <h3>为什么 Meta(Win) 键要特殊处理</h3>
  * Android 的 {@code PhoneWindowManager.interceptKeyBeforeDispatching()} 会吞掉
@@ -41,7 +47,6 @@ import rikka.shizuku.Shizuku;
 public class UinputInjector {
 
     private static final String TAG = "PadKeyMap";
-    private static final int PERM_REQ = 4210;
 
     // ---------- evdev 码常量 ----------
     private static final int EV_LEFTMETA  = 125;
@@ -51,30 +56,19 @@ public class UinputInjector {
      * 方向键（evdev 103/108/105/106）。
      * 虚拟键盘若声明了全部四个方向键，Android 会给它加上 {@code SOURCE_DPAD}，
      * 而带 DPAD 的设备其事件会被 Chrome / UU远程 等整体拒收 —— 所以这几个键
-     * 不走虚拟键盘，改由 WebView 直投或 Shizuku {@code input} 注入。
+     * 不走虚拟键盘，改由 WebView 直投或 Binder ({@code IInputManager}) / shell 注入。
      */
     private static final int[] ARROW_EVDEV   = {103, 108, 105, 106};
     private static final int[] ARROW_ANDROID = {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT};
 
-    /** 需要保持启用的无障碍服务。UU远程「键盘外设」是它收到 Win 键的关键，不能少 */
-    public static final String A11Y_SERVICES =
-            "com.lenovo.penservice/.service.ViewEventService"
-          + ":com.lenovo.styluspen/.services.EventService"
-          + ":com.dsh.padkeymap/com.dsh.padkeymap.RemapService"
-          + ":com.netease.uuremote/com.remote.provider.service.UURemoteAccessibilityService";
-
-    public static final String OUR_IME = "com.dsh.padkeymap/.PadKeyMapIme";
+    public static final String OUR_IME = PrivilegeManager.OUR_IME;
 
     public static final int CH_AUTO = 0, CH_IME = 1, CH_UINPUT = 2, CH_BOTH = 3;
 
     /**
      * 语言切换键映射成哪个 Win 键：{@link #EV_LEFTMETA}(125) 或 {@link #EV_RIGHTMETA}(126)。
-     *
-     * <p>做成运行时可切是因为：左 Win / 右 Win 在 Windows 侧的处理路径不同 ——
-     * 实体左 Win 会同时触发开始菜单和浏览器，而某些远控被控端注入左 Win 时
-     * 浏览器收不到（只弹开始菜单）。遇到这种情况可以切到右 Win 试试。
      */
     public static volatile int winKeyEvdev = EV_LEFTMETA;
     /** Meta 发送通道：0=自动(IME 可用就 IME) 1=只用 IME 2=只用 uinput 3=两条都发 */
@@ -98,91 +92,57 @@ public class UinputInjector {
 
     // ---------- 状态 ----------
     private final Context ctx;
+    private final PrivilegeManager priv;
     private Process proc;
     private BufferedWriter stdin;
     private volatile boolean ready = false;
     private volatile boolean grabbed = false;
+    private volatile boolean processExited = false;
+    private volatile int runningBackend = PrivilegeManager.ACTIVE_NONE;
     private volatile String lastError = "";
+    private volatile String lastRawStderr = "";
     private volatile Listener listener;
+
+    /** 守护进程最近原始日志（含 stderr），供诊断报告与排障透出 */
+    private static final int MAX_DAEMON_LOGS = 40;
+    private final Deque<String> recentDaemonLogs = new ArrayDeque<>();
 
     /** 按源 evdev 码索引的直投表：源键 → 目标 evdev 数组 */
     private final Map<Integer, int[]> imeBridge = new HashMap<>();
     /** 按 MSC_SCAN（HID usage）索引的直投表 —— 语言切换键走这条 */
     private final Map<Integer, int[]> scanBridge = new HashMap<>();
 
-    private UinputInjector(Context c) { this.ctx = c; }
+    private UinputInjector(Context c) {
+        this.ctx = c;
+        this.priv = PrivilegeManager.get(c);
+    }
 
+    public PrivilegeManager privilege() { return priv; }
     public void setListener(Listener l) { listener = l; }
     public boolean isReady() { return ready; }
     public boolean isGrabbed() { return grabbed; }
+    public int runningBackend() { return runningBackend; }
     public String lastError() { return lastError; }
 
-    // ==================== Shizuku ====================
+    // ==================== 权限委托（保持外部调用兼容） ====================
 
-    public boolean shizukuAlive() {
-        try { return Shizuku.pingBinder(); } catch (Throwable t) { return false; }
-    }
+    public boolean shizukuAlive() { return priv.shizukuAlive(); }
+    public boolean hasShizukuPermission() { return priv.hasShizukuPermission(); }
+    public void requestShizukuPermission() { priv.requestShizukuPermission(); }
 
-    public boolean hasShizukuPermission() {
-        try {
-            return Shizuku.pingBinder()
-                    && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
-        } catch (Throwable t) { return false; }
-    }
-
-    public void requestShizukuPermission() {
-        try { Shizuku.requestPermission(PERM_REQ); } catch (Throwable t) { Log.w(TAG, "req", t); }
-    }
-
-    /** 以 shell 身份执行一条命令（走 Shizuku）。{@code newProcess} 是隐藏 API，用反射调 */
     public void shellExec(String cmd) {
-        if (!shizukuAlive()) return;
-        try {
-            Process p = newProcess(new String[]{"sh", "-c", cmd});
-            if (p != null) p.waitFor();
-        } catch (Throwable t) {
-            Log.w(TAG, "shellExec 失败: " + cmd, t);
+        PrivilegeManager.ExecResult r = priv.exec(cmd, 8000L);
+        if (!r.ok) {
+            Log.w(TAG, "shellExec 失败: " + cmd + " -> " + r.output);
         }
-    }
-
-    private static Process newProcess(String[] cmd) throws Exception {
-        java.lang.reflect.Method np = Shizuku.class.getDeclaredMethod(
-                "newProcess", String[].class, String[].class, String.class);
-        np.setAccessible(true);
-        return (Process) np.invoke(null, cmd, null, null);
     }
 
     /**
-     * 自动配置（幂等，可反复调用）：
-     * <ol>
-     *   <li>把自己设回当前输入法 —— IME 桥接通道的前提</li>
-     *   <li>保持无障碍服务列表 —— 含 UU远程「键盘外设」，它才能收到 Win 键</li>
-     * </ol>
-     * 系统会周期性把这两项重置回去，所以由看门狗（{@code KeepAliveService}）定时重放。
+     * 幂等、增量维护输入法与无障碍服务（优先使用 WRITE_SECURE_SETTINGS 原生直写，
+     * 保留设备已有无障碍服务，避免覆盖其他 App）。
      */
     public void autoConfigure() {
-        if (!shizukuAlive() || !hasShizukuPermission()) return;
-        try {
-            String curIme = android.provider.Settings.Secure.getString(
-                    ctx.getContentResolver(), android.provider.Settings.Secure.DEFAULT_INPUT_METHOD);
-            if (!OUR_IME.equals(curIme)) {
-                shellExec("ime enable " + OUR_IME);
-                shellExec("ime set " + OUR_IME);
-                Log.i(TAG, "自动配置：输入法 " + curIme + " → " + OUR_IME);
-            }
-            String curA11y = android.provider.Settings.Secure.getString(
-                    ctx.getContentResolver(),
-                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            if (curA11y == null
-                    || !curA11y.contains("UURemoteAccessibilityService")
-                    || !curA11y.contains("com.dsh.padkeymap")) {
-                shellExec("settings put secure enabled_accessibility_services '" + A11Y_SERVICES + "'");
-                shellExec("settings put secure accessibility_enabled 1");
-                Log.i(TAG, "自动配置：已重设无障碍服务列表");
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "autoConfigure", t);
-        }
+        priv.ensureImeAndA11y();
     }
 
     // ==================== 引擎生命周期 ====================
@@ -191,8 +151,12 @@ public class UinputInjector {
         autoConfigure();
         if (ready) return true;
         stop();
-        if (!shizukuAlive()) { lastError = "Shizuku 未运行"; return false; }
-        if (!hasShizukuPermission()) { lastError = "未授予 Shizuku 权限"; return false; }
+
+        int backend = priv.resolveActiveBackendBlocking();
+        if (backend == PrivilegeManager.ACTIVE_NONE) {
+            lastError = describeUnavailableBackend();
+            return false;
+        }
 
         try {
             // 1) 把 assets 里的引擎释放到可执行位置
@@ -208,44 +172,91 @@ public class UinputInjector {
             bin.setExecutable(true, false);
 
             // 2) 先清掉上一个实例 —— 否则它占着 EVIOCGRAB，新实例抢不到键盘
-            //    注意必须用 pkill -x（精确进程名）；用 -f 会匹配到自己这条 sh 命令行而自杀
-            String cmd = "pkill -x padkeymapd 2>/dev/null; sleep 0.5;"
-                       + " cat '" + bin.getAbsolutePath() + "' > /data/local/tmp/padkeymapd"
+            //    注意必须用 pkill -x（精确进程名）；合并 2>&1 以透出真实系统报错
+            String cmd = "(pkill -x padkeymapd 2>/dev/null || true); sleep 0.5;"
+                       + " cat " + PrivilegeManager.shellQuote(bin.getAbsolutePath())
+                       + " > /data/local/tmp/padkeymapd"
                        + " && chmod 755 /data/local/tmp/padkeymapd"
-                       + " && exec /data/local/tmp/padkeymapd";
-            proc = newProcess(new String[]{"sh", "-c", cmd});
-            if (proc == null) { lastError = "Shizuku 无法启动进程"; return false; }
+                       + " && exec /data/local/tmp/padkeymapd 2>&1";
+
+            processExited = false;
+            lastRawStderr = "";
+            runningBackend = backend;
+            proc = priv.startPrivilegedProcess(cmd, backend);
+            if (proc == null) {
+                lastError = "权限后端无法启动进程";
+                runningBackend = PrivilegeManager.ACTIVE_NONE;
+                return false;
+            }
             stdin = new BufferedWriter(new OutputStreamWriter(proc.getOutputStream()));
 
-            // 3) 后台线程读引擎输出
+            // 3) 后台线程读引擎输出（stdout + stderr 已合并）
             final Process p = proc;
             Thread t = new Thread(() -> {
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                     String line;
                     while ((line = r.readLine()) != null) handleLine(line);
-                } catch (Exception ignored) {
-                    // 进程退出时正常
+                } catch (Exception e) {
+                    recordDaemonLog("reader-ex: " + e.getMessage());
                 }
+                int code = -1;
+                try { code = p.waitFor(); } catch (Throwable ignored) { }
+                recordDaemonLog("daemon exited code=" + code);
                 ready = false;
                 grabbed = false;
+                processExited = true;
+                runningBackend = PrivilegeManager.ACTIVE_NONE;
+                if (code != 0 && !lastRawStderr.isEmpty()) {
+                    lastError = lastRawStderr;
+                }
             }, "pm-daemon");
             t.setDaemon(true);
             t.start();
 
-            for (int i = 0; i < 60 && !ready; i++) Thread.sleep(100);
-            lastError = ready ? "" : "padkeymapd 启动超时";
-            Log.i(TAG, "daemon start ready=" + ready + " err=" + lastError);
+            // 最多等待 6 秒；若进程提前退出立刻中止等待并透出原始错误
+            for (int i = 0; i < 60 && !ready && !processExited; i++) {
+                Thread.sleep(100);
+            }
+            if (!ready) {
+                if (!lastRawStderr.isEmpty()) {
+                    lastError = lastRawStderr;
+                } else if (processExited) {
+                    lastError = "padkeymapd 启动后立即退出（请复制诊断信息查看日志）";
+                } else {
+                    lastError = "padkeymapd 启动超时";
+                }
+            } else {
+                lastError = "";
+            }
+            Log.i(TAG, "daemon start ready=" + ready + " backend=" + backend + " err=" + lastError);
             return ready;
         } catch (Throwable t) {
             Log.e(TAG, "start failed", t);
             lastError = String.valueOf(t.getMessage());
+            runningBackend = PrivilegeManager.ACTIVE_NONE;
             return false;
         }
+    }
+
+    private String describeUnavailableBackend() {
+        int pref = Prefs.backend(ctx);
+        if (pref == Prefs.BACKEND_ROOT) {
+            return "未检测到可用 Root (su)";
+        }
+        if (pref == Prefs.BACKEND_SHIZUKU) {
+            if (!priv.shizukuAlive()) return "Shizuku 未运行";
+            if (!priv.hasShizukuPermission()) return "未授予 Shizuku 权限";
+        }
+        if (priv.shizukuAlive() && !priv.hasShizukuPermission()) {
+            return "未授予 Shizuku 权限";
+        }
+        return "Shizuku 未运行且未检测到 Root";
     }
 
     public synchronized void stop() {
         ready = false;
         grabbed = false;
+        runningBackend = PrivilegeManager.ACTIVE_NONE;
         try { if (stdin != null) { stdin.write("Q\n"); stdin.flush(); } } catch (Exception ignored) { }
         try { if (proc != null) proc.destroy(); } catch (Exception ignored) { }
         stdin = null;
@@ -254,38 +265,46 @@ public class UinputInjector {
 
     // ==================== 引擎输出 ====================
 
-    /**
-     * 引擎输出行格式：
-     * <pre>
-     *   R                              引擎就绪
-     *   E &lt;文本&gt;                       信息 / 错误
-     *   K &lt;evdev&gt; &lt;0|1&gt; &lt;mode&gt; &lt;scan&gt;  按键事件
-     *       mode 0 = 已转发给系统（普通键）
-     *       mode 1 = 已按映射表处理
-     *       mode 2 = 只上报不转发，等 App 用直投/桥接发出去
-     * </pre>
-     */
+    private void recordDaemonLog(String line) {
+        if (line == null || line.isEmpty()) return;
+        String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        synchronized (recentDaemonLogs) {
+            if (recentDaemonLogs.size() >= MAX_DAEMON_LOGS) recentDaemonLogs.pollFirst();
+            recentDaemonLogs.addLast(ts + " " + line);
+        }
+    }
+
     private void handleLine(String line) {
         if (line.isEmpty()) return;
-        switch (line.charAt(0)) {
-            case 'R':
-                ready = true;
-                break;
-            case 'K':
-                onKeyLine(line);
-                break;
-            case 'E': {
-                String msg = line.length() > 2 ? line.substring(2) : "";
-                if (msg.contains("已独占")) grabbed = true;
-                if (msg.contains("已释放")) grabbed = false;
-                Listener l = listener;
-                if (l != null) l.onInfo(msg);
-                Log.i(TAG, "daemon: " + msg);
-                break;
-            }
-            default:
-                break;
+        char c = line.charAt(0);
+        if (c == 'R' && (line.length() == 1 || line.charAt(1) == ' ')) {
+            ready = true;
+            recordDaemonLog("R (ready)");
+            return;
         }
+        if (c == 'K' && line.length() > 2 && line.charAt(1) == ' ') {
+            onKeyLine(line);
+            return;
+        }
+        if (c == 'E' && line.length() > 2 && line.charAt(1) == ' ') {
+            String msg = line.substring(2);
+            recordDaemonLog("E " + msg);
+            if (msg.contains("已独占")) grabbed = true;
+            if (msg.contains("已释放")) grabbed = false;
+            if (msg.contains("失败") || msg.contains("无法") || msg.contains("错误")
+                    || msg.toLowerCase(Locale.US).contains("error")
+                    || msg.toLowerCase(Locale.US).contains("denied")) {
+                lastRawStderr = msg;
+            }
+            Listener l = listener;
+            if (l != null) l.onInfo(msg);
+            Log.i(TAG, "daemon: " + msg);
+            return;
+        }
+        // 非协议输出（通常来自 stderr / sh / uinput 底层错误）：保留原样用于排障
+        recordDaemonLog("RAW " + line);
+        lastRawStderr = line;
+        Log.w(TAG, "daemon raw: " + line);
     }
 
     private void onKeyLine(String line) {
@@ -302,8 +321,8 @@ public class UinputInjector {
                 Log.i(TAG, "键事件 evdev=" + ev + " value=" + val
                         + " scancode=0x" + Integer.toHexString(scan)
                         + " android=" + EvdevMap.toAndroid(ev));
-            } else if (val == 0 || val == 1) {
-                dispatchSwallowedKey(ev, val == 1, scan);
+            } else if (val == 0 || val == 1 || (val == 2 && isArrowEvdev(ev))) {
+                dispatchSwallowedKey(ev, val, scan);
             }
 
             Listener l = listener;
@@ -313,18 +332,29 @@ public class UinputInjector {
         }
     }
 
+    private static boolean isArrowEvdev(int ev) {
+        for (int a : ARROW_EVDEV) if (a == ev) return true;
+        return false;
+    }
+
     /** 把被引擎吞下的键送出去：先看方向键，再按通道偏好发 Meta/普通键 */
-    private void dispatchSwallowedKey(int ev, boolean down, int scan) {
-        // 方向键：虚拟键盘发不了（会触发 SOURCE_DPAD），走 WebView 直投或 Shizuku 注入
+    private void dispatchSwallowedKey(int ev, int val, int scan) {
+        boolean down = val != 0;
+
+        // 方向键：虚拟键盘发不了（会触发 SOURCE_DPAD），走 WebView 直投或 Binder(IInputManager) 注入
         for (int i = 0; i < ARROW_EVDEV.length; i++) {
             if (ev == ARROW_EVDEV[i]) {
                 WebViewActivity wv = WebViewActivity.get();
-                if (wv != null && wv.isReady()) wv.sendKeyRaw(ARROW_ANDROID[i], ev, down);
-                else injectViaShizuku(ARROW_ANDROID[i], down);
+                if (wv != null && wv.isReady()) {
+                    if (val == 0 || val == 1) wv.sendKeyRaw(ARROW_ANDROID[i], ev, down);
+                } else {
+                    priv.injectKeyAsync(ARROW_ANDROID[i], ev, val);
+                }
                 return;
             }
         }
 
+        if (val != 0 && val != 1) return;
         int[] targets = resolveTargets(ev, scan);
 
         // ① 内置浏览器在前台 —— 直接喂给 WebView，网页能拿到完整 KeyEvent
@@ -345,7 +375,6 @@ public class UinputInjector {
             Log.i(TAG, "IME 桥接发送 evdev=" + ev + " down=" + down + " ok=" + ok);
         }
         if ((ch == CH_AUTO && !imeOk) || ch == CH_UINPUT || ch == CH_BOTH) {
-            // 保留目标键原本的左右 —— 左 Win 和右 Win 在 Windows/浏览器里的处理路径不同
             for (int t : targets) sendRaw(t, down);
             Log.i(TAG, "uinput 注入 evdev=" + ev + " down=" + down);
         }
@@ -363,41 +392,22 @@ public class UinputInjector {
 
     private static boolean isMeta(int evdev) { return evdev == EV_LEFTMETA || evdev == EV_RIGHTMETA; }
 
-    /** evdev → Android keycode；查不到时按 Meta 处理（Meta 是被系统吞掉的那类键） */
+    /** evdev → Android keycode；查不到时按 Meta 处理 */
     private static int toAndroidKeyCode(int evdev) {
         int ac = EvdevMap.toAndroid(evdev);
         return ac > 0 ? ac : KeyEvent.KEYCODE_META_LEFT;
     }
 
-    /**
-     * 方向键兜底：以 shell 身份用 {@code input keyevent} 注入。
-     * 这条路绕不开 UU远程 的按键处理，只在本 App 场景外使用。
-     */
-    private void injectViaShizuku(int androidKeyCode, boolean down) {
-        if (!down) return;   // input keyevent 自带按下+抬起，按下时发一次即可
-        final int kc = androidKeyCode;
-        Thread t = new Thread(() -> {
-            try {
-                Process p = newProcess(new String[]{"sh", "-c", "input keyevent " + kc});
-                if (p != null) p.waitFor();
-            } catch (Throwable e) {
-                Log.w(TAG, "Shizuku 注入方向键失败", e);
-            }
-        }, "pm-arrow");
-        t.setDaemon(true);
-        t.start();
-    }
-
     // ==================== 下发指令 ====================
 
-    public void send(String cmd) {
+    public synchronized void send(String cmd) {
         if (stdin == null) return;
         try {
             stdin.write(cmd);
             stdin.write("\n");
             stdin.flush();
         } catch (Exception e) {
-            Log.w(TAG, "send failed", e);
+            Log.w(TAG, "send failed: " + cmd, e);
         }
     }
 
@@ -409,15 +419,7 @@ public class UinputInjector {
     /** 自动识别并独占物理键盘 */
     public void grabAuto() { send("A"); }
 
-    /**
-     * 下发映射表，并按规则类型分流：
-     * <ul>
-     *   <li>{@code scan != 0} → 引擎按 MSC_SCAN 吞键（语言切换键）</li>
-     *   <li>目标是 Meta，或 WebView 在前台 → 吞键后由 App 直投/桥接</li>
-     *   <li>其余 → 引擎在 evdev 层直接映射并转发</li>
-     * </ul>
-     * 另外常驻吞掉四个方向键（理由见 {@link #ARROW_EVDEV}）。
-     */
+    /** 下发映射表并按规则类型分流 */
     public void setMaps(List<Mapping> maps) {
         StringBuilder normal = new StringBuilder("M ");
         StringBuilder swallowEv = new StringBuilder("X ");
@@ -426,15 +428,11 @@ public class UinputInjector {
         synchronized (imeBridge) { imeBridge.clear(); }
         synchronized (scanBridge) { scanBridge.clear(); }
 
-        // 只有 WebView 真正在前台才接管按键；退到后台要让位给 IME / uinput 通道
         WebViewActivity wv = WebViewActivity.get();
         boolean webViewActive = wv != null && wv.isReady();
 
         for (Mapping m : maps) {
-            // 按 MSC_SCAN 匹配的规则（语言切换键）
             if (m.scan != 0) {
-                // 目标以预设为准；只有当预设给的就是 Win/⌘ 时，
-                // 才用 winKeyEvdev 决定要左 Win 还是右 Win
                 int[] tg = m.to;
                 if (m.to.length == 1 && isMeta(m.to[0])) {
                     tg = new int[]{ winKeyEvdev };
@@ -445,7 +443,6 @@ public class UinputInjector {
                 continue;
             }
 
-            // 目标是 Meta（或 WebView 前台）→ 吞键，交给 App 直投/桥接
             boolean viaBridge = webViewActive;
             for (int t : m.to) if (isMeta(t)) viaBridge = true;
             if (viaBridge) {
@@ -457,7 +454,6 @@ public class UinputInjector {
                 continue;
             }
 
-            // 普通映射 → 引擎直接处理
             if (m.from.length == 0 || m.to.length == 0) continue;
             if (normal.length() > 2) normal.append(';');
             appendCsv(normal, m.from).append('>');
@@ -469,7 +465,6 @@ public class UinputInjector {
         send("K 103,108,105,106");   // 方向键常驻吞掉
 
         if (webViewActive) {
-            // WebView 前台：吞掉所有键，全部直投给它
             send("B 1");
             send("X ");
         } else {
@@ -484,5 +479,84 @@ public class UinputInjector {
             sb.append(a[i]);
         }
         return sb;
+    }
+
+    // ==================== 诊断报告 ====================
+
+    /**
+     * 采集结构化、已脱敏的环境与引擎诊断信息（在工作线程调用），
+     * 方便排查启动失败或跨机型适配问题。
+     */
+    public String buildDiagnosticReport() {
+        StringBuilder sb = new StringBuilder();
+        String ver = "unknown";
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            ver = pi.versionName + " (" + pi.getLongVersionCode() + ")";
+        } catch (Throwable ignored) { }
+
+        sb.append("=== PadKeyMap 诊断报告 ===\n");
+        sb.append("时间: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
+        sb.append("App 版本: ").append(ver).append('\n');
+        sb.append("设备: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+          .append(" (device=").append(Build.DEVICE).append(")\n");
+        sb.append("Android: ").append(Build.VERSION.RELEASE)
+          .append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n\n");
+
+        sb.append("[权限与后端]\n");
+        sb.append("后端策略: ").append(Prefs.backendLabel(Prefs.backend(ctx))).append('\n');
+        sb.append("当前生效后端: ").append(priv.activeBackendName()).append('\n');
+        sb.append("Shizuku 运行: ").append(priv.shizukuAlive())
+          .append(" / 已授权: ").append(priv.hasShizukuPermission()).append('\n');
+        sb.append("Root 可用: ").append(priv.probeRootSync()).append('\n');
+        sb.append("WRITE_SECURE_SETTINGS: ").append(priv.hasWriteSecureSettings()).append('\n');
+        sb.append("方向键注入通道: ").append(priv.inputInjectStatus()).append("\n\n");
+
+        sb.append("[引擎与映射]\n");
+        sb.append("总开关: ").append(Prefs.enabled(ctx)).append('\n');
+        sb.append("引擎就绪: ").append(ready)
+          .append(" / 键盘独占: ").append(grabbed)
+          .append(" / 运行后端: ").append(runningBackend).append('\n');
+        sb.append("最近错误: ").append(lastError.isEmpty() ? "(无)" : lastError).append('\n');
+        sb.append("预设模式: ").append(Presets.modeName(Prefs.mode(ctx)))
+          .append(" / 规则数: ").append(Prefs.maps(ctx).size()).append('\n');
+        sb.append("Meta 通道: ").append(metaChannel)
+          .append(" / Win 键 evdev: ").append(winKeyEvdev).append("\n\n");
+
+        sb.append("[系统输入法与无障碍]\n");
+        try {
+            String ime = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            String a11y = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            int a11yOn = Settings.Secure.getInt(ctx.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
+            sb.append("当前输入法: ").append(ime).append('\n');
+            sb.append("无障碍总开关: ").append(a11yOn).append('\n');
+            sb.append("已启无障碍服务: ").append(a11y == null ? "(空)" : a11y).append("\n\n");
+        } catch (Throwable t) {
+            sb.append("读取 Settings.Secure 失败: ").append(t.getMessage()).append("\n\n");
+        }
+
+        if (priv.resolveActiveBackendBlocking() != PrivilegeManager.ACTIVE_NONE) {
+            PrivilegeManager.ExecResult inputDump = priv.exec(
+                    "dumpsys input 2>/dev/null | grep -A 8 -E 'PadKeyMap Virtual|Keyboard' | head -n 36",
+                    4000L);
+            sb.append("[虚拟键盘 / 输入设备摘要]\n");
+            sb.append(inputDump.output.isEmpty() ? "(无输出)" : inputDump.output).append("\n\n");
+
+            PrivilegeManager.ExecResult fdDump = priv.exec(
+                    "P=$(pidof padkeymapd); if [ -n \"$P\" ]; then ls -l /proc/$P/fd 2>/dev/null | grep '/dev/input/' || echo '(未打开 input 节点)'; else echo '(padkeymapd 未运行)'; fi",
+                    3000L);
+            sb.append("[padkeymapd 已打开输入节点]\n");
+            sb.append(fdDump.output.isEmpty() ? "(无输出)" : fdDump.output).append("\n\n");
+        }
+
+        sb.append("[padkeymapd 最近日志]\n");
+        synchronized (recentDaemonLogs) {
+            if (recentDaemonLogs.isEmpty()) {
+                sb.append("(无)\n");
+            } else {
+                for (String l : recentDaemonLogs) sb.append(l).append('\n');
+            }
+        }
+        return sb.toString();
     }
 }

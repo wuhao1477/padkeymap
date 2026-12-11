@@ -76,6 +76,24 @@
             android:layout_marginTop="@dimen/s2"
             android:text="打开输入法设置" />
 
+        <LinearLayout style="@style/Row" android:layout_marginTop="@dimen/s2">
+
+            <Button
+                android:id="@+id/btnBackend"
+                style="@style/Btn.Secondary"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="权限后端：自动" />
+
+            <Button
+                android:id="@+id/btnDiag"
+                style="@style/Btn.Secondary"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginStart="@dimen/s2"
+                android:text="复制诊断信息" />
+        </LinearLayout>
+
         <Button
             android:id="@+id/btnRestart"
             style="@style/Btn.Danger"
