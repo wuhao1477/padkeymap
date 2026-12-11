@@ -9,11 +9,12 @@
 ## 一、快速开始
 
 ```bash
-cd /root/padkeymap
-
-bash setup.sh          # 完整部署：装 APK + 拉起引擎 + 自检
-bash setup.sh check    # 只自检，不改动任何东西
-bash setup.sh fix      # 只修复掉线的部分
+bash build.sh                    # 编译 native 引擎并打包 PadKeyMap.apk
+bash setup.sh                    # 完整部署：装 APK + 授 WRITE_SECURE_SETTINGS + 拉起引擎 + 自检
+bash setup.sh check              # 只自检，不改动任何东西
+bash setup.sh fix                # 只修复掉线的部分
+bash setup.sh --wifi             # 扫描局域网无线调试设备（adb mdns）并自动连接部署
+bash setup.sh -s <serial> check  # 多设备时指定目标序列号（也支持 ADB_SERIAL 环境变量）
 ```
 
 **所有 adb 命令必须在平板所连接的机器上执行**（本项目里是 Linux 服务器），不是被控端 Mac。
@@ -117,7 +118,7 @@ keylayout 里是 `key usage 0x0c0390 LANGUAGE_SWITCH` —— HID 消费页 usage
 声明 上+下+左+右   → Sources 0x301（带 DPAD）→ 全部拒收 ✗
 ```
 
-方向键改走 WebView 直投 / Shizuku 注入，虚拟键盘不需要它们。
+方向键改走 WebView 直投 / Shizuku Binder 直调 `IInputManager.injectInputEvent`（毫秒级延迟，支持长按连发；异常或 Root 模式自动回落 `input keyevent`），虚拟键盘不需要它们。
 
 ### 4. 兜底注入必须**直写 uinput**，否则死循环
 
@@ -129,7 +130,9 @@ daemon 新增 `I <evdev> <0|1>` 命令：直写 uinput，绕过映射逻辑。
 
 ### 5. 系统会周期性重置**输入法**和**无障碍服务**
 
-App 内置看门狗（每 8 秒）自动重放配置（`UinputInjector.autoConfigure()`）。
+- 首次运行会自动尝试授予 `WRITE_SECURE_SETTINGS`（重启永久保留），之后直接原生写 `Settings.Secure` 做**增量合并**（绝不覆盖设备上用户已开启的其他无障碍服务），零子进程开销。
+- 后台守护统一收敛到 `KeepAliveService` 单看门狗（串行线程 + Shizuku Binder 事件监听即时恢复），并严格尊重总开关状态（关闭总开关即停引擎、不再重拉）。
+- 支持权限后端策略切换（**自动优先 Shizuku / 仅 Shizuku / 仅 Root**），并在「高级」区提供一键复制结构化诊断报告（含 `padkeymapd` 原始 stderr 日志与虚拟键盘状态）。
 
 ---
 
